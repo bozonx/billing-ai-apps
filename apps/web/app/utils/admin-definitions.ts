@@ -83,6 +83,8 @@ export const adminSectionColumns: Record<string, string[]> = {
     "enumValues",
     "keepOnReadOnly",
     "description",
+    "status",
+    "entitlementUsage",
   ],
   quotaKeys: ["id", "productId", "key", "unit", "overPolicy"],
   creditPacks: [

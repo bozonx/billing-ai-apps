@@ -2335,6 +2335,7 @@ export class AdminController {
         orderBy: { createdAt: "desc" },
       }),
       this.db.productEntitlementKey.findMany({
+        include: { product: { select: { code: true } } },
         take: 200,
         orderBy: { key: "asc" },
       }),
@@ -2385,6 +2386,10 @@ export class AdminController {
           })
         : Promise.resolve([]),
     ]);
+    const entitlementUsage = await this.entitlementKeyUsage(
+      this.db,
+      entitlementKeys,
+    );
     return json({
       products,
       features,
@@ -2403,7 +2408,11 @@ export class AdminController {
       productAiModels,
       tasks: await this.visibleCatalogTasks(auth, tasks),
       limitPolicies,
-      entitlementKeys,
+      entitlementKeys: entitlementKeys.map((key) => ({
+        ...key,
+        product: undefined,
+        usage: entitlementUsage.get(key.id),
+      })),
       quotaKeys,
       creditPacks,
       creditPackOffers,
@@ -3986,64 +3995,8 @@ export class AdminController {
                 if (!existing) {
                   throw new NotFoundException({ code: "NOT_FOUND" });
                 }
-                const [features, models, versions, overrideCount] =
-                  await Promise.all([
-                    tx.productFeature.findMany({
-                      where: { productId: existing.productId },
-                      select: { requires: true },
-                    }),
-                    tx.productAiModel.findMany({
-                      where: { productId: existing.productId },
-                      select: { requires: true },
-                    }),
-                    tx.planVersion.findMany({
-                      where: {
-                        plan: {
-                          productScope: { has: existing.product.code },
-                        },
-                      },
-                      select: { entitlements: true },
-                    }),
-                    tx.entitlementOverride.count({
-                      where: {
-                        productId: existing.productId,
-                        key: existing.key,
-                        revokedAt: null,
-                      },
-                    }),
-                  ]);
-                const hasKey = (obj: unknown, key: string) =>
-                  Boolean(
-                    obj &&
-                    typeof obj === "object" &&
-                    !Array.isArray(obj) &&
-                    Object.prototype.hasOwnProperty.call(obj, key),
-                  );
-                const usedInFeatures = features.some((f) =>
-                  hasKey(f.requires, existing.key),
-                );
-                const usedInModels = models.some((m) =>
-                  hasKey(m.requires, existing.key),
-                );
-                const usedInVersions = versions.some((v) => {
-                  if (
-                    !v.entitlements ||
-                    typeof v.entitlements !== "object" ||
-                    Array.isArray(v.entitlements)
-                  ) {
-                    return false;
-                  }
-                  const productEnts = (
-                    v.entitlements as Record<string, unknown>
-                  )[existing.product.code];
-                  return hasKey(productEnts, existing.key);
-                });
-                if (
-                  usedInFeatures ||
-                  usedInModels ||
-                  usedInVersions ||
-                  overrideCount > 0
-                ) {
+                const usage = await this.entitlementKeyUsage(tx, [existing]);
+                if (Object.values(usage.get(existing.id) ?? {}).some(Boolean)) {
                   throw new ConflictException({
                     code: "ENTITLEMENT_KEY_IN_USE",
                   });
@@ -4194,6 +4147,70 @@ export class AdminController {
     ) {
       throw new ConflictException({ code: "LIFECYCLE_STATE_CHANGED" });
     }
+  }
+
+  private async entitlementKeyUsage(
+    tx: Prisma.TransactionClient,
+    keys: {
+      id: string;
+      key: string;
+      productId: string;
+      product: { code: string };
+    }[],
+  ) {
+    const productIds = [...new Set(keys.map(({ productId }) => productId))];
+    const productCodes = [...new Set(keys.map(({ product }) => product.code))];
+    const [features, models, versions, overrides] = await Promise.all([
+      tx.productFeature.findMany({
+        where: { productId: { in: productIds } },
+        select: { productId: true, requires: true },
+      }),
+      tx.productAiModel.findMany({
+        where: { productId: { in: productIds } },
+        select: { productId: true, requires: true },
+      }),
+      tx.planVersion.findMany({
+        where: { plan: { productScope: { hasSome: productCodes } } },
+        select: {
+          entitlements: true,
+          plan: { select: { productScope: true } },
+        },
+      }),
+      tx.entitlementOverride.groupBy({
+        by: ["productId", "key"],
+        where: { productId: { in: productIds }, revokedAt: null },
+      }),
+    ]);
+
+    return new Map(
+      keys.map(({ id, key, productId, product }) => [
+        id,
+        {
+          features: features.some(
+            (feature) =>
+              feature.productId === productId &&
+              Object.hasOwn(toRecord(feature.requires) ?? {}, key),
+          ),
+          models: models.some(
+            (model) =>
+              model.productId === productId &&
+              Object.hasOwn(toRecord(model.requires) ?? {}, key),
+          ),
+          versions: versions.some(
+            (version) =>
+              version.plan.productScope.includes(product.code) &&
+              Object.hasOwn(
+                toRecord(toRecord(version.entitlements)?.[product.code]) ?? {},
+                key,
+              ),
+          ),
+          overrides: overrides.some(
+            (override) =>
+              override.productId === productId && override.key === key,
+          ),
+        },
+      ]),
+    );
   }
 
   private async validateRequires(

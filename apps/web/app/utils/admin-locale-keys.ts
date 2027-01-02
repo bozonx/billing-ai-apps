@@ -408,6 +408,7 @@ export const fieldLabels = defineLocaleKeys({
   scopes: "admin.fields.scopes",
   sortOrder: "admin.fields.sortOrder",
   status: "admin.fields.status",
+  entitlementUsage: "admin.entitlementArchive.usage",
   supportsReasoning: "admin.fields.supportsReasoning",
   supportsStructuredOutput: "admin.fields.supportsStructuredOutput",
   supportsWebSearch: "admin.fields.supportsWebSearch",

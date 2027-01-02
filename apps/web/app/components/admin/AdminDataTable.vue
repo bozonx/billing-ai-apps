@@ -99,9 +99,31 @@ function formatEnum(value: unknown): string {
 
 const lifecycle = useCatalogLifecycle();
 const toast = useToast();
-const hasStatusTabs = computed(() =>
-  ["features", "keys", "webhookEndpoints"].includes(props.section),
+const isEntitlementSection = computed(
+  () => props.section === "entitlementKeys",
 );
+const hasStatusTabs = computed(() =>
+  ["features", "keys", "webhookEndpoints", "entitlementKeys"].includes(
+    props.section,
+  ),
+);
+const archiveRow = shallowRef<Row>();
+const isArchiveConfirmOpen = ref(false);
+const entitlementUsageLabels = computed(() => ({
+  versions: t("admin.entitlementArchive.usedInVersions"),
+  features: t("admin.entitlementArchive.usedInFeatures"),
+  models: t("admin.entitlementArchive.usedInModels"),
+  overrides: t("admin.entitlementArchive.usedInOverrides"),
+}));
+
+function entitlementUsage(row: Row) {
+  type UsageKind = keyof typeof entitlementUsageLabels.value;
+  const { usage } = row as { usage?: Partial<Record<UsageKind, boolean>> };
+  const labels = entitlementUsageLabels.value;
+  return (Object.keys(labels) as UsageKind[])
+    .filter((key) => usage?.[key])
+    .map((key) => labels[key]);
+}
 const sourceRows = computed(
   () => props.rows ?? ((admin.catalog[props.section] ?? []) as Row[]),
 );
@@ -109,7 +131,11 @@ const rowsByStatus = computed(() => {
   const active: Row[] = [];
   const inactive: Row[] = [];
   for (const row of sourceRows.value) {
-    if ((row as Record<string, unknown>).status === "active") {
+    if (
+      isEntitlementSection.value
+        ? !isInactive(row)
+        : (row as Record<string, unknown>).status === "active"
+    ) {
       active.push(row);
     } else {
       inactive.push(row);
@@ -123,9 +149,10 @@ const statusTabs = computed(() => {
   return [
     {
       value: "active",
-      label: isFeatures
-        ? t("admin.lifecycle.activeEntries")
-        : t("admin.lifecycle.activeIntegrations"),
+      label:
+        isFeatures || isEntitlementSection.value
+          ? t("admin.lifecycle.activeEntries")
+          : t("admin.lifecycle.activeIntegrations"),
       badge: isFeatures
         ? ({
             label: rowsByStatus.value.active.length,
@@ -136,9 +163,11 @@ const statusTabs = computed(() => {
     },
     {
       value: "inactive",
-      label: isFeatures
-        ? t("admin.lifecycle.inactiveEntries")
-        : t("admin.lifecycle.disabledIntegrations"),
+      label: isEntitlementSection.value
+        ? t("admin.entitlementArchive.archived")
+        : isFeatures
+          ? t("admin.lifecycle.inactiveEntries")
+          : t("admin.lifecycle.disabledIntegrations"),
       badge: isFeatures
         ? ({
             label: rowsByStatus.value.inactive.length,
@@ -190,6 +219,10 @@ function isInactive(row: unknown) {
 }
 
 function lifecycleLabel(row: unknown) {
+  if (isEntitlementSection.value)
+    return isInactive(row)
+      ? t("admin.entitlementArchive.restore")
+      : t("admin.entitlementArchive.archive");
   if (lifecycleAction.value?.[1] === "deprecated")
     return isInactive(row)
       ? t("admin.lifecycle.reinstate")
@@ -203,13 +236,29 @@ function lifecycleLabel(row: unknown) {
     : t("admin.lifecycle.disable");
 }
 
-function changeLifecycle(row: unknown) {
+function requestLifecycleChange(row: Row) {
+  if (isEntitlementSection.value && !isInactive(row)) {
+    archiveRow.value = row;
+    isArchiveConfirmOpen.value = true;
+    return;
+  }
+  void changeLifecycle(row);
+}
+
+async function confirmEntitlementArchive() {
+  if (!archiveRow.value) return;
+  await changeLifecycle(archiveRow.value);
+  isArchiveConfirmOpen.value = false;
+  archiveRow.value = undefined;
+}
+
+async function changeLifecycle(row: unknown) {
   const config = lifecycleAction.value;
   const current = lifecycleValue(row);
   if (!config || (typeof current !== "string" && typeof current !== "boolean"))
     return;
   const [action, field, inactive, active] = config;
-  void lifecycle.apply(
+  await lifecycle.apply(
     String((row as Record<string, unknown>).id),
     action,
     field,
@@ -634,7 +683,7 @@ function rowMenuItems(row: Row): DropdownMenuItem[] {
     if (lifecycleAction.value) {
       items.push({
         label: lifecycleLabel(row),
-        onSelect: () => changeLifecycle(row),
+        onSelect: () => requestLifecycleChange(row),
       });
     }
     if (
@@ -688,10 +737,16 @@ function rowMenuItems(row: Row): DropdownMenuItem[] {
     }
   }
   if (hasDelete.value && canEditRow(row)) {
+    const inUse =
+      isEntitlementSection.value && entitlementUsage(row).length > 0;
     items.push({
       label: t("common.delete"),
       icon: "i-lucide-trash-2",
       color: "error",
+      disabled: inUse,
+      description: inUse
+        ? t("admin.entitlementArchive.deleteBlocked")
+        : undefined,
       onSelect: () => openDeleteConfirm(row),
     });
   }
@@ -843,7 +898,30 @@ async function confirmDelete() {
               ]"
             >
               <slot :name="`cell-${col}`" :row="row">
-                <template v-if="col === 'isActive' || col === 'keepOnReadOnly'">
+                <UBadge
+                  v-if="isEntitlementSection && col === 'status'"
+                  :color="isInactive(row) ? 'neutral' : 'success'"
+                  variant="subtle"
+                >
+                  {{
+                    t(
+                      isInactive(row)
+                        ? "admin.entitlementArchive.archived"
+                        : "admin.entitlementArchive.active",
+                    )
+                  }}
+                </UBadge>
+                <span
+                  v-else-if="isEntitlementSection && col === 'entitlementUsage'"
+                >
+                  {{
+                    entitlementUsage(row).join(", ") ||
+                    t("admin.entitlementArchive.unused")
+                  }}
+                </span>
+                <template
+                  v-else-if="col === 'isActive' || col === 'keepOnReadOnly'"
+                >
                   <UBadge
                     :color="(row as any)[col] ? 'success' : 'neutral'"
                     variant="subtle"
@@ -1324,7 +1402,7 @@ async function confirmDelete() {
                   color="neutral"
                   variant="ghost"
                   :disabled="admin.busy"
-                  @click="changeLifecycle(row)"
+                  @click="requestLifecycleChange(row)"
                 >
                   {{ lifecycleLabel(row) }}
                 </UButton>
@@ -1381,6 +1459,16 @@ async function confirmDelete() {
     :locked-fields="lockedFields"
     :scope="scope"
     :lifecycle-field="lifecycleAction?.[1]"
+  />
+
+  <AppConfirmModal
+    v-if="isEntitlementSection"
+    v-model:open="isArchiveConfirmOpen"
+    :title="t('admin.entitlementArchive.confirmTitle')"
+    :description="t('admin.entitlementArchive.confirmDescription')"
+    :confirm-text="t('admin.entitlementArchive.archive')"
+    :loading="admin.busy"
+    @confirm="confirmEntitlementArchive"
   />
 
   <!-- Delete Confirmation Modal -->

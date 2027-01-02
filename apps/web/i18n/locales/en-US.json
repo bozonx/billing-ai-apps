@@ -728,6 +728,21 @@
       "usage": "Recent AI usage",
       "aiModels": "AI Models"
     },
+    "entitlementArchive": {
+      "active": "Active",
+      "archived": "Archived",
+      "archive": "Archive",
+      "restore": "Restore",
+      "confirmTitle": "Archive this entitlement?",
+      "confirmDescription": "The entitlement will continue to work in existing configurations. You won’t be able to add it to new plan versions, feature or model requirements, or individual overrides. You can restore it at any time.",
+      "usage": "Usage",
+      "usedInVersions": "Plan versions",
+      "usedInFeatures": "Features",
+      "usedInModels": "Models",
+      "usedInOverrides": "Individual overrides",
+      "unused": "Unused",
+      "deleteBlocked": "This entitlement is in use and cannot be deleted."
+    },
     "lifecycle": {
       "reversedAuditEntry": "Reversed audit entry",
       "erasureReason": "Erasure reason",

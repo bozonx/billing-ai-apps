@@ -75,6 +75,89 @@ test("product ordering persists for the entire catalog", async () => {
   }
 }, 120000);
 
+test("catalog reports usage of an archived entitlement and protects it from deletion", async () => {
+  const postgres = await new PostgreSqlContainer("postgres:18-alpine").start();
+  const connectionString = postgres.getConnectionUri();
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  try {
+    execFileSync("pnpm", ["db:deploy"], {
+      env: { ...process.env, DATABASE_URL: connectionString },
+      stdio: "pipe",
+    });
+    const identity = await db.identity.create({ data: {} });
+    const admin = new AdminController(
+      db as Database,
+      {} as WalletService,
+      { authorize: async () => identity.id } as unknown as StaffAccess,
+    );
+    const product = await db.product.create({
+      data: { code: "chat", name: "Chat" },
+    });
+    const entitlement = await db.productEntitlementKey.create({
+      data: {
+        productId: product.id,
+        key: "chat.enabled",
+        type: "bool",
+        merge: "or",
+      },
+    });
+    const plan = await db.plan.create({
+      data: {
+        code: "chat-pro",
+        name: "Chat Pro",
+        kind: "bundle",
+        productScope: [product.code],
+      },
+    });
+    const version = await db.planVersion.create({
+      data: {
+        planId: plan.id,
+        version: 1,
+        effectiveFrom: new Date(),
+        entitlements: { [product.code]: { [entitlement.key]: true } },
+      },
+    });
+
+    await admin.change(undefined, {
+      action: "updateEntitlementKey",
+      id: entitlement.id,
+      deprecated: true,
+    });
+
+    await expect(admin.catalog()).resolves.toMatchObject({
+      entitlementKeys: [
+        {
+          id: entitlement.id,
+          deprecatedAt: expect.any(String),
+          usage: {
+            versions: true,
+            features: false,
+            models: false,
+            overrides: false,
+          },
+        },
+      ],
+    });
+    const deletion = {
+      action: "delete",
+      target: "entitlementKey",
+      id: entitlement.id,
+    };
+    await expect(admin.change(undefined, deletion)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "ENTITLEMENT_KEY_IN_USE" },
+    });
+    await db.planVersion.delete({ where: { id: version.id } });
+    await admin.change(undefined, deletion);
+    await expect(admin.catalog()).resolves.toMatchObject({
+      entitlementKeys: [],
+    });
+  } finally {
+    await db.$disconnect();
+    await postgres.stop();
+  }
+}, 120000);
+
 test("bundle publication locks its scope and usage pages include events sharing a timestamp", async () => {
   const postgres = await new PostgreSqlContainer("postgres:18-alpine").start();
   const connectionString = postgres.getConnectionUri();
