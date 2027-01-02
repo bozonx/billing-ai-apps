@@ -22,6 +22,14 @@ const canWrite = computed(() => admin.can("integrations:write"));
 const credentialsUrl = computed(
   () => `/api/v1/admin/products/${props.productId}/provider-credentials`,
 );
+const statusFilter = ref<ProviderCredentialStatus>("active");
+const statusTabs = computed(() => [
+  { value: "active", label: t("admin.lifecycle.activeIntegrations") },
+  { value: "disabled", label: t("admin.lifecycle.disabledIntegrations") },
+]);
+const visibleRows = computed(() =>
+  props.rows.filter((row) => row.status === statusFilter.value),
+);
 
 const isModalOpen = ref(false);
 const editingRow = ref<ProductCredentialRow | null>(null);
@@ -290,8 +298,24 @@ async function confirmDelete() {
       </UButton>
     </template>
 
-    <div v-if="rows.length === 0" class="text-sm text-muted py-4 text-center">
-      {{ t("admin.providerCredentials.empty") }}
+    <UTabs
+      v-model="statusFilter"
+      :items="statusTabs"
+      :content="false"
+      :aria-label="t('admin.providerCredentials.status')"
+      class="w-fit max-w-full"
+      size="xs"
+    />
+
+    <div
+      v-if="visibleRows.length === 0"
+      class="text-sm text-muted py-4 text-center"
+    >
+      {{
+        rows.length === 0
+          ? t("admin.providerCredentials.empty")
+          : t("common.noData")
+      }}
     </div>
 
     <div v-else class="overflow-x-auto">
@@ -316,7 +340,7 @@ async function confirmDelete() {
           </tr>
         </thead>
         <tbody class="divide-y divide-default">
-          <tr v-for="row in rows" :key="row.id">
+          <tr v-for="row in visibleRows" :key="row.id">
             <td class="px-4 py-3">
               <span class="font-medium">{{ row.provider }}</span>
               <p v-if="row.config?.baseUrl" class="text-xs text-muted">
@@ -356,10 +380,10 @@ async function confirmDelete() {
                 variant="ghost"
                 size="xs"
                 icon="i-lucide-pencil"
+                :title="t('common.edit')"
+                :aria-label="t('common.edit')"
                 @click="openEdit(row)"
-              >
-                {{ t("common.edit") }}
-              </UButton>
+              />
               <AdminRowActionsMenu
                 :items="credentialMenuItems(row)"
                 :disabled="testingId !== null || updatingStatus"
