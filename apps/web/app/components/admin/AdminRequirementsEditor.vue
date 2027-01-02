@@ -23,8 +23,6 @@ const modelValue = defineModel<string>({ default: "{}" });
 const { t } = useI18n();
 const admin = useAdminStore();
 
-const mode = ref<"visual" | "json">("visual");
-
 const entitlementKeys = computed<EntitlementKeyItem[]>(() => {
   const list = (admin.catalog.entitlementKeys ?? []) as EntitlementKeyItem[];
   if (!props.productId) return list;
@@ -147,57 +145,25 @@ function getOperatorLabel(type: EntitlementKeyItem["type"]): string {
 
 <template>
   <div class="space-y-2.5">
-    <div class="flex items-center justify-between gap-2">
-      <div
-        class="inline-flex rounded-md border border-default bg-muted/30 p-0.5"
-      >
-        <button
-          type="button"
-          class="rounded px-2.5 py-1 text-xs font-medium transition-colors"
-          :class="
-            mode === 'visual'
-              ? 'bg-default text-highlighted shadow-xs'
-              : 'text-muted hover:text-default'
-          "
-          @click="mode = 'visual'"
-        >
-          {{ t("admin.requirementsEditor.visualMode") }}
-        </button>
-        <button
-          type="button"
-          class="rounded px-2.5 py-1 text-xs font-medium transition-colors"
-          :class="
-            mode === 'json'
-              ? 'bg-default text-highlighted shadow-xs'
-              : 'text-muted hover:text-default'
-          "
-          @click="mode = 'json'"
-        >
-          {{ t("admin.requirementsEditor.jsonMode") }}
-        </button>
-      </div>
+    <UButton
+      v-if="parsedState.valid"
+      size="xs"
+      color="neutral"
+      variant="soft"
+      icon="i-lucide-plus"
+      :disabled="unusedEntitlements.length === 0"
+      @click="addRequirement"
+    >
+      {{ t("admin.requirementsEditor.add") }}
+    </UButton>
 
-      <UButton
-        v-if="mode === 'visual' && parsedState.valid"
-        size="xs"
-        color="neutral"
-        variant="soft"
-        icon="i-lucide-plus"
-        :disabled="unusedEntitlements.length === 0"
-        @click="addRequirement"
-      >
-        {{ t("admin.requirementsEditor.add") }}
-      </UButton>
-    </div>
-
-    <!-- Visual Mode -->
-    <div v-if="mode === 'visual'" class="space-y-2">
+    <div class="space-y-2">
       <UAlert
         v-if="!parsedState.valid"
         color="warning"
         variant="subtle"
         icon="i-lucide-alert-triangle"
-        :title="t('admin.requirementsEditor.invalidJsonSwitchHint')"
+        :title="t('admin.requirementsEditor.invalidRequirements')"
       />
 
       <template v-else>
@@ -323,8 +289,5 @@ function getOperatorLabel(type: EntitlementKeyItem["type"]): string {
         </div>
       </template>
     </div>
-
-    <!-- JSON Mode -->
-    <AppJsonTextarea v-else v-model="modelValue" :template="{}" />
   </div>
 </template>
