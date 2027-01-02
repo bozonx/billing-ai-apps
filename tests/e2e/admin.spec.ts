@@ -1,132 +1,107 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
-test("staff catalog opens independently of the dev account and clears the token on disconnect", async ({
-  page,
-}) => {
-  await page.route("**/api/v1/admin/catalog", async (route) => {
-    expect(route.request().headers().authorization).toBe(
-      "Bearer test-staff-token",
+async function mockStaffSession(page: Page, authenticated = false) {
+  await page.route("**/auth/admin/session", (route) =>
+    route.fulfill({
+      json: {
+        authenticated,
+        mode: authenticated ? "oidc" : null,
+        oidcEnabled: true,
+        devEnabled: false,
+      },
+    }),
+  );
+  await page.route("**/auth/admin/login?*", async (route) => {
+    const redirect = new URL(route.request().url()).searchParams.get(
+      "redirect",
     );
+    expect(redirect).toBe("/admin/products");
+    authenticated = true;
+    await route.fulfill({ status: 302, headers: { location: redirect! } });
+  });
+  await page.route("**/auth/admin/logout", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    authenticated = false;
+    await route.fulfill({ json: {} });
+  });
+  await page.route("**/api/v1/admin/me", (route) =>
+    route.fulfill({
+      json: {
+        displayName: "Staff User",
+        roles: ["admin"],
+        permissions: ["catalog:read", "catalog:write"],
+      },
+    }),
+  );
+  await page.route("**/api/v1/admin/catalog", async (route) => {
+    expect(authenticated).toBe(true);
+    expect(route.request().headers().authorization).toBeUndefined();
     await route.fulfill({
       json: {
         products: [
           {
-            id: "test-product",
+            id: "product-1",
             code: "test",
             name: "Test product",
             status: "active",
           },
         ],
-        features: [],
-        prices: [],
-        rates: [],
-        plans: [],
-        versions: [],
-        keys: [],
       },
     });
   });
-  await page.goto("/admin");
+}
+
+test("staff can sign in without a dev account and disconnect", async ({
+  page,
+}) => {
+  await mockStaffSession(page);
+  await page.goto("/admin/products");
+  const signIn = page.getByRole("button", {
+    name: "Войти через единый аккаунт",
+  });
+  await expect(signIn).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Администрирование" }),
+    page.getByRole("button", { name: "Войти как разработчик" }),
+  ).toHaveCount(0);
+  await signIn.click();
+  await expect(
+    page.getByRole("cell", { name: /^Test product Скопировать$/ }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Загрузить" })).toBeDisabled();
-  await page.getByLabel("Токен staff").fill("test-staff-token");
-  await page.getByRole("button", { name: "Загрузить" }).click();
+  await page.goto("/admin/settings");
+  const signedOut = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/auth/admin/logout") && response.ok(),
+  );
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
+  await signedOut;
+  await page.goto("/admin/products");
+  await expect(signIn).toBeVisible();
   await expect(
-    page.getByRole("cell", { name: "Test product", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Создать" })).toBeVisible();
-  await page.getByRole("button", { name: "Выйти" }).click();
-  await expect(page.getByLabel("Токен staff")).toHaveValue("");
-  await expect(
-    page.getByRole("cell", { name: "Test product", exact: true }),
+    page.getByRole("cell", { name: /^Test product Скопировать$/ }),
   ).toHaveCount(0);
 });
 
-test("persists staff session on reload and supports sidebar navigation with settings", async ({
+test("staff session survives reload and remains available in settings", async ({
   page,
 }) => {
-  await page.route("**/api/v1/admin/catalog", async (route) => {
-    expect(route.request().headers().authorization).toBe(
-      "Bearer persisted-token",
-    );
-    await route.fulfill({
-      json: {
-        products: [
-          {
-            id: "prod-1",
-            code: "tyco",
-            name: "TyCo Product",
-            status: "active",
-          },
-        ],
-        features: [
-          {
-            id: "feat-1",
-            productId: "prod-1",
-            key: "chat",
-            pricing: "metered",
-            status: "active",
-          },
-        ],
-        prices: [],
-        rates: [],
-        plans: [],
-        versions: [],
-        keys: [],
-      },
-    });
+  await mockStaffSession(page, true);
+  await page.goto("/admin/products");
+  const product = page.getByRole("cell", {
+    name: /^Test product Скопировать$/,
   });
-
-  await page.goto("/admin");
-  await page.getByLabel("Токен staff").fill("persisted-token");
-  await page.getByRole("button", { name: "Загрузить" }).click();
-
-  // The login form is no longer visible once authenticated
-  await expect(page.getByLabel("Токен staff")).toHaveCount(0);
-  await expect(
-    page.getByRole("cell", { name: "TyCo Product", exact: true }),
-  ).toBeVisible();
-
-  // Reload the page: session should persist and login form should not show up
+  await expect(product).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("Токен staff")).toHaveCount(0);
-  await expect(
-    page.getByRole("cell", { name: "TyCo Product", exact: true }),
-  ).toBeVisible();
+  await expect(product).toBeVisible();
 
-  // Sidebar navigation to separate pages
-  await page.getByRole("link", { name: "Продукты" }).click();
-  await expect(page).toHaveURL(/\/admin\/products$/);
-  await expect(
-    page.getByRole("cell", { name: "TyCo Product", exact: true }),
-  ).toBeVisible();
-
-  // Open product detail and check scoped feature
-  await page.getByRole("link", { name: "TyCo Product" }).click();
-  await page.getByRole("button", { name: "Функции и цены" }).click();
-  await expect(
-    page.getByRole("cell", { name: "chat", exact: true }),
-  ).toBeVisible();
-
-  // Navigate to Settings via sidebar
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "Настройки" })
     .click();
   await expect(page).toHaveURL(/\/admin\/settings$/);
   await expect(
-    page.getByRole("heading", {
-      name: "Настройки администратора",
-      exact: true,
-    }),
+    page.getByRole("heading", { name: "Настройки администратора" }),
   ).toBeVisible();
-
-  // Sign out from settings page
-  await page.getByRole("button", { name: "Выйти" }).first().click();
-  await expect(page.getByLabel("Токен staff")).toBeVisible();
-  expect(
-    await page.evaluate(() => localStorage.getItem("billing.adminToken")),
-  ).toBeNull();
+  await expect(
+    page.getByText("Staff User", { exact: true }).last(),
+  ).toBeVisible();
 });

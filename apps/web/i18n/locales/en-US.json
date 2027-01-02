@@ -727,6 +727,11 @@
       "aiModels": "AI Models"
     },
     "lifecycle": {
+      "reversedAuditEntry": "Reversed audit entry",
+      "erasureReason": "Erasure reason",
+      "erasureOwnerRequest": "Account owner request",
+      "erasureCreatedInError": "Account created by mistake",
+      "erasureOther": "Other reason",
       "enablePartner": "Enable partner",
       "disablePartner": "Disable partner",
       "history": "Change history",

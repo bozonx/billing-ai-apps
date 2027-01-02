@@ -19,6 +19,18 @@ const isDetailsOpen = computed({
   },
 });
 
+const erasureReason = computed(() => {
+  if (selectedRow.value?.action !== "account.delete") return;
+  switch (selectedRow.value.after?.reason) {
+    case "owner_request":
+      return t("admin.lifecycle.erasureOwnerRequest");
+    case "created_in_error":
+      return t("admin.lifecycle.erasureCreatedInError");
+    case "other":
+      return t("admin.lifecycle.erasureOther");
+  }
+});
+
 async function loadAudit() {
   if (!admin.isAuthenticated) return;
   loading.value = true;
@@ -245,6 +257,20 @@ function shortId(id: string): string {
                 {{ selectedRow.targetId }}
               </div>
             </div>
+          </div>
+
+          <div v-if="erasureReason">
+            <div class="text-xs text-muted">
+              {{ t("admin.lifecycle.erasureReason") }}
+            </div>
+            <p class="font-medium">{{ erasureReason }}</p>
+          </div>
+
+          <div v-if="typeof selectedRow.after?.undoOf === 'string'">
+            <div class="text-xs text-muted">
+              {{ t("admin.lifecycle.reversedAuditEntry") }}
+            </div>
+            <AppCopyValue :value="selectedRow.after.undoOf" />
           </div>
 
           <div v-if="selectedRow.before">

@@ -199,6 +199,7 @@ export const useAdminStore = defineStore("admin", () => {
     actionName: string,
     fieldNames: string[],
     fieldValues: Record<string, unknown>,
+    onAudit?: (auditId: string) => void,
   ): Promise<boolean> {
     busy.value = true;
     error.value = "";
@@ -276,6 +277,7 @@ export const useAdminStore = defineStore("admin", () => {
         actionName === "credits" ? "credits" : "catalog",
         body,
       );
+      if (typeof result.auditId === "string") onAudit?.(result.auditId);
       pending.fingerprint = "";
       secret.value = typeof result.secret === "string" ? result.secret : "";
       await load();
@@ -465,6 +467,7 @@ export const useAdminStore = defineStore("admin", () => {
     payload: {
       status?: "active" | "suspended";
       expectedStatus?: "active" | "suspended";
+      undoOf?: string;
       reviewFlag?: boolean;
       email?: string | null;
       displayName?: string | null;
@@ -491,12 +494,16 @@ export const useAdminStore = defineStore("admin", () => {
     );
   }
 
-  async function deleteAccount(accountId: string) {
+  async function deleteAccount(
+    accountId: string,
+    reason: "owner_request" | "created_in_error" | "other",
+  ) {
     if (!hasCredential.value) return null;
     return $fetch<Record<string, unknown>>(
       `/api/v1/admin/accounts/${encodeURIComponent(accountId)}/delete`,
       {
         method: "POST",
+        body: { reason },
         headers: authHeaders(),
       },
     );

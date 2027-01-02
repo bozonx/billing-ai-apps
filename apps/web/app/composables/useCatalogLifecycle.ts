@@ -12,31 +12,37 @@ export function useCatalogLifecycle() {
     current: LifecycleValue,
     next: LifecycleValue,
     allowUndo = true,
+    undoOf?: string,
   ) {
     const fields =
       field === "deprecated"
         ? ["id", field]
         : ["id", field, "expectedLifecycleValue"];
-    const ok = await admin.executeAction(action, fields, {
-      id,
-      [field]: next,
-      expectedLifecycleValue: current,
-    });
+    let auditId: string | undefined;
+    const ok = await admin.executeAction(
+      action,
+      [...fields, ...(undoOf ? ["undoOf"] : [])],
+      { id, [field]: next, expectedLifecycleValue: current, undoOf },
+      (value) => {
+        auditId = value;
+      },
+    );
     if (!ok) {
       toast.add({ title: t(admin.error), color: "error" });
       return;
     }
     toast.add({
       title: t("admin.lifecycle.stateSaved"),
-      actions: allowUndo
-        ? [
-            {
-              label: t("admin.lifecycle.undo"),
-              onClick: () =>
-                void apply(id, action, field, next, current, false),
-            },
-          ]
-        : [],
+      actions:
+        allowUndo && auditId
+          ? [
+              {
+                label: t("admin.lifecycle.undo"),
+                onClick: () =>
+                  void apply(id, action, field, next, current, false, auditId),
+              },
+            ]
+          : [],
     });
   }
 

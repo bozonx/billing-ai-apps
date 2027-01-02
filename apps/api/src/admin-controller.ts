@@ -186,6 +186,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updateLimitPolicy"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z.boolean().optional(),
     id,
     window: calendarLimitWindowSchema.optional(),
@@ -366,6 +367,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updateOffer"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z.boolean().optional(),
     id,
     source: z.enum(["paddle", "polar", "revenuecat", "manual"]).optional(),
@@ -406,6 +408,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updateCreditPackOffer"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z.boolean().optional(),
     id,
     externalPriceId: z.string().trim().min(1).max(200).nullable().optional(),
@@ -433,6 +436,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("revokeKey"), id }),
   z.object({
     action: z.literal("updateProduct"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z.enum(["active", "disabled"]).optional(),
     id,
     name: name.optional(),
@@ -443,6 +447,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updatePlan"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z
       .enum(["public", "unlisted", "archived"])
       .optional(),
@@ -456,6 +461,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updateFeature"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z.enum(["active", "disabled"]).optional(),
     id,
     pricing: z.enum(["fixed", "metered"]).optional(),
@@ -467,6 +473,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updateCreditPack"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z
       .enum(["public", "unlisted", "archived"])
       .optional(),
@@ -484,6 +491,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updateWebhookEndpoint"),
+    undoOf: id.optional(),
     expectedLifecycleValue: z.enum(["active", "disabled"]).optional(),
     id,
     url: z.string().url().max(500).optional(),
@@ -492,6 +500,7 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("updateAiModel"),
+    undoOf: id.optional(),
     expectedLifecycleValue: aiModelStatusSchema.optional(),
     id,
     provider: providerName.optional(),
@@ -1314,6 +1323,7 @@ export class AdminController {
     }
     const parsed = z
       .object({
+        undoOf: id.optional(),
         expectedStatus: z.enum(["active", "suspended"]).optional(),
         status: z.enum(["active", "suspended"]).optional(),
         reviewFlag: z.boolean().optional(),
@@ -1361,7 +1371,20 @@ export class AdminController {
           data: { displayName: input.displayName || null },
         });
       }
-      await tx.adminAuditLog.create({
+      if (input.undoOf) {
+        this.requireUndoFields(input, "status", "expectedStatus");
+        await this.requireLatestUndo(tx, {
+          auditId: input.undoOf,
+          actorIdentityId,
+          targetType: "BillingAccount",
+          targetId: accountId,
+          action: "account.update",
+          field: "status",
+          current: input.expectedStatus,
+          next: input.status,
+        });
+      }
+      const audit = await tx.adminAuditLog.create({
         data: {
           actorIdentityId,
           action: "account.update",
@@ -1374,17 +1397,22 @@ export class AdminController {
           },
           after: {
             status: updated.status,
+            ...(input.undoOf ? { undoOf: input.undoOf } : {}),
             reviewFlag: updated.reviewFlag,
             locale: updated.locale,
           },
         },
       });
-      return { updated, statusChanged: existing.status !== updated.status };
+      return {
+        updated,
+        auditId: audit.id,
+        statusChanged: existing.status !== updated.status,
+      };
     });
     if (result.statusChanged) {
       await this.apiKeyInvalidation?.publish({ scope: "account", accountId });
     }
-    return json(result.updated);
+    return json({ ...result.updated, auditId: result.auditId });
   }
 
   @Post("accounts/:id/partner/status")
@@ -1433,13 +1461,24 @@ export class AdminController {
   async deleteAccount(
     @Headers("authorization") auth: string | undefined,
     @Param("id") accountId: string,
+    @Body() body?: unknown,
   ) {
     const actorIdentityId = await this.staff.authorize(auth, "customers:write");
     if (!id.safeParse(accountId).success) {
       throw new BadRequestException({ code: "INVALID_REQUEST" });
     }
+    const parsed = z
+      .object({
+        reason: z
+          .enum(["owner_request", "created_in_error", "other"])
+          .optional(),
+      })
+      .strict()
+      .safeParse(body ?? {});
+    if (!parsed.success)
+      throw new BadRequestException({ code: "INVALID_REQUEST" });
     const result = await this.db.$transaction((tx) =>
-      deleteBillingAccount(tx, accountId, actorIdentityId),
+      deleteBillingAccount(tx, accountId, actorIdentityId, parsed.data.reason),
     );
     if (result.deletedNow) {
       await this.apiKeyInvalidation?.publish({ scope: "account", accountId });
@@ -2275,7 +2314,22 @@ export class AdminController {
         take: 500,
         orderBy: { createdAt: "desc" },
       }),
-      this.db.adminTask.findMany({ take: 100, orderBy: { createdAt: "desc" } }),
+      this.db
+        .$transaction(
+          [
+            this.db.adminTask.findMany({
+              where: { status: "open" },
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            }),
+            this.db.adminTask.findMany({
+              where: { status: { not: "open" } },
+              take: 100,
+              orderBy: [{ resolvedAt: "desc" }, { id: "desc" }],
+            }),
+          ],
+          { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+        )
+        .then(([open, closed]) => [...open, ...closed]),
       this.db.limitPolicy.findMany({
         take: 100,
         orderBy: { createdAt: "desc" },
@@ -2676,30 +2730,34 @@ export class AdminController {
           const task = await tx.adminTask.findUniqueOrThrow({
             where: { id: input.id },
           });
-          const erasure = task.kind === "account_provider_erasure";
-          if (erasure) {
-            if (input.status === "dismissed" || task.status !== "open") {
-              throw new ConflictException({ code: "INVALID_REQUEST" });
-            }
-            if (task.accountId) {
-              await tx.subscription.updateMany({
-                where: {
-                  accountId: task.accountId,
-                  source: { not: "manual" },
-                  status: { not: "expired" },
-                },
-                data: { status: "expired", endedAt: now },
-              });
-            }
+          if (task.kind !== "account_provider_erasure") {
+            result = await tx.adminTask.update({
+              where: { id: input.id },
+              data: { status: input.status ?? "resolved", resolvedAt: now },
+            });
+            break;
           }
-          result = await tx.adminTask.update({
-            where: { id: input.id },
-            data: {
-              status: input.status ?? "resolved",
-              resolvedAt: now,
-              ...(erasure ? { details: {} } : {}),
-            },
+          if (input.status === "dismissed") {
+            throw new ConflictException({ code: "INVALID_REQUEST" });
+          }
+          const resolved = await tx.adminTask.updateMany({
+            where: { id: task.id, status: "open" },
+            data: { status: "resolved", resolvedAt: now, details: {} },
           });
+          if (resolved.count !== 1) {
+            throw new ConflictException({ code: "LIFECYCLE_STATE_CHANGED" });
+          }
+          if (task.accountId) {
+            await tx.subscription.updateMany({
+              where: {
+                accountId: task.accountId,
+                source: { not: "manual" },
+                status: { not: "expired" },
+              },
+              data: { status: "expired", endedAt: now },
+            });
+          }
+          result = { id: task.id };
           break;
         }
         case "endVersion":
@@ -4022,17 +4080,38 @@ export class AdminController {
           break;
         }
       }
-      await tx.adminAuditLog.create({
+      const targetType = inferAuditTargetType(
+        input.action,
+        "catalog",
+        input.action === "delete" || input.action === "publish"
+          ? input.target
+          : undefined,
+      );
+      if ("undoOf" in input && input.undoOf) {
+        const field =
+          "visibility" in input && input.visibility !== undefined
+            ? "visibility"
+            : "isActive" in input && input.isActive !== undefined
+              ? "isActive"
+              : "status";
+        this.requireUndoFields(input, field, "expectedLifecycleValue");
+        const values = input as Record<string, unknown>;
+        await this.requireLatestUndo(tx, {
+          auditId: input.undoOf,
+          actorIdentityId,
+          targetType,
+          targetId: result.id,
+          action: input.action,
+          field,
+          current: values.expectedLifecycleValue,
+          next: values[field],
+        });
+      }
+      const audit = await tx.adminAuditLog.create({
         data: {
           actorIdentityId,
           action: input.action,
-          targetType: inferAuditTargetType(
-            input.action,
-            "catalog",
-            input.action === "delete" || input.action === "publish"
-              ? input.target
-              : undefined,
-          ),
+          targetType,
           targetId: result.id,
           before,
           after: buildAuditAfterSummary(
@@ -4041,7 +4120,11 @@ export class AdminController {
           ) as Prisma.InputJsonValue,
         },
       });
-      return { id: result.id, ...(secret ? { secret } : {}) };
+      return {
+        id: result.id,
+        auditId: audit.id,
+        ...(secret ? { secret } : {}),
+      };
     });
     const response = await operation.catch((error: unknown) => {
       if (
@@ -4066,6 +4149,51 @@ export class AdminController {
       await this.apiKeyInvalidation?.publish(invalidation);
     }
     return response;
+  }
+
+  private requireUndoFields(
+    input: object,
+    field: string,
+    expectedField: string,
+  ) {
+    const allowed = new Set(["action", "id", "undoOf", field, expectedField]);
+    if (Object.keys(input).some((key) => !allowed.has(key))) {
+      throw new BadRequestException({ code: "INVALID_REQUEST" });
+    }
+  }
+
+  private async requireLatestUndo(
+    tx: Prisma.TransactionClient,
+    undo: {
+      auditId: string;
+      actorIdentityId: string;
+      targetType: string;
+      targetId: string;
+      action: string;
+      field: string;
+      current: unknown;
+      next: unknown;
+    },
+  ) {
+    const latest = await tx.adminAuditLog.findFirst({
+      where: { targetType: undo.targetType, targetId: undo.targetId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+    const before = toRecord(latest?.before);
+    const after = toRecord(latest?.after);
+    if (
+      latest?.id !== undo.auditId ||
+      latest.actorIdentityId !== undo.actorIdentityId ||
+      latest.action !== undo.action ||
+      after?.undoOf ||
+      undo.current === undefined ||
+      undo.next === undefined ||
+      undo.current === undo.next ||
+      before?.[undo.field] !== undo.next ||
+      after?.[undo.field] !== undo.current
+    ) {
+      throw new ConflictException({ code: "LIFECYCLE_STATE_CHANGED" });
+    }
   }
 
   private async validateRequires(

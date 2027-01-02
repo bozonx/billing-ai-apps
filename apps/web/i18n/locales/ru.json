@@ -727,6 +727,11 @@
       "aiModels": "Модели ИИ"
     },
     "lifecycle": {
+      "reversedAuditEntry": "Запись отменённого действия",
+      "erasureReason": "Причина обезличивания",
+      "erasureOwnerRequest": "Запрос владельца",
+      "erasureCreatedInError": "Аккаунт создан по ошибке",
+      "erasureOther": "Другая причина",
       "enablePartner": "Включить партнёра",
       "disablePartner": "Отключить партнёра",
       "history": "История изменений",

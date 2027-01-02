@@ -28,6 +28,7 @@ export async function deleteBillingAccount(
   tx: Prisma.TransactionClient,
   accountId: string,
   actorIdentityId: string,
+  reason?: "owner_request" | "created_in_error" | "other",
 ) {
   const existing = await lockBillingAccount(tx, accountId);
   if (existing.status === "deleted") {
@@ -129,7 +130,11 @@ export async function deleteBillingAccount(
       targetType: "BillingAccount",
       targetId: accountId,
       before: { status: existing.status },
-      after: { status: "deleted", deletedAt: now.toISOString() },
+      after: {
+        status: "deleted",
+        deletedAt: now.toISOString(),
+        ...(reason ? { reason } : {}),
+      },
     },
   });
   return { updated, deletedNow: true };

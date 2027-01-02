@@ -33,6 +33,15 @@ const editForm = reactive({
 });
 
 const isDeleteConfirmOpen = ref(false);
+const deleteReason = ref<"owner_request" | "created_in_error" | "other">();
+const deleteReasons = computed(() => [
+  { value: "owner_request", label: t("admin.lifecycle.erasureOwnerRequest") },
+  {
+    value: "created_in_error",
+    label: t("admin.lifecycle.erasureCreatedInError"),
+  },
+  { value: "other", label: t("admin.lifecycle.erasureOther") },
+]);
 const deleteBusy = ref(false);
 
 const staffLink = computed(() =>
@@ -100,6 +109,7 @@ const accountActions = computed<DropdownMenuItem[][]>(() => {
               icon: "i-lucide-trash-2",
               color: "error" as const,
               onSelect: () => {
+                deleteReason.value = undefined;
                 isDeleteConfirmOpen.value = true;
               },
             },
@@ -221,21 +231,27 @@ async function changeStatus(
   id: string,
   current: "active" | "suspended",
   next: "active" | "suspended",
-  allowUndo = true,
+  undoOf?: string,
 ) {
   try {
-    await admin.updateAccount(id, { status: next, expectedStatus: current });
+    const updated = await admin.updateAccount(id, {
+      status: next,
+      expectedStatus: current,
+      undoOf,
+    });
+    const auditId = updated?.auditId;
     if (accountId.value === id) await loadAccount();
     toast.add({
       title: t("admin.lifecycle.stateSaved"),
-      actions: allowUndo
-        ? [
-            {
-              label: t("admin.lifecycle.undo"),
-              onClick: () => void changeStatus(id, next, current, false),
-            },
-          ]
-        : [],
+      actions:
+        !undoOf && typeof auditId === "string"
+          ? [
+              {
+                label: t("admin.lifecycle.undo"),
+                onClick: () => void changeStatus(id, next, current, auditId),
+              },
+            ]
+          : [],
     });
   } catch (error) {
     toast.add({ title: t(errorMessageKey(error)), color: "error" });
@@ -253,11 +269,14 @@ async function changePartnerStatus(id: string, enabled: boolean) {
 }
 
 async function confirmDelete() {
+  if (!deleteReason.value) return;
   deleteBusy.value = true;
   try {
-    await admin.deleteAccount(accountId.value);
+    await admin.deleteAccount(accountId.value, deleteReason.value);
     isDeleteConfirmOpen.value = false;
     await loadAccount();
+  } catch (error) {
+    toast.add({ title: t(errorMessageKey(error)), color: "error" });
   } finally {
     deleteBusy.value = false;
   }
@@ -566,8 +585,17 @@ async function confirmDelete() {
         :confirm-text="t('admin.accounts.anonymize')"
         color="error"
         :loading="deleteBusy"
+        :confirm-disabled="!deleteReason"
         @confirm="confirmDelete"
-      />
+      >
+        <UFormField :label="t('admin.lifecycle.erasureReason')" required>
+          <USelect
+            v-model="deleteReason"
+            :items="deleteReasons"
+            class="w-full"
+          />
+        </UFormField>
+      </AppConfirmModal>
     </div>
   </div>
 </template>

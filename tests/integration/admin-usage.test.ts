@@ -1,3 +1,4 @@
+import { cleanUpTechnicalData } from "../../apps/api/src/data-retention.js";
 import { CatalogService } from "../../apps/api/src/catalog.js";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -290,7 +291,10 @@ test("account erasure protects provider follow-up and archived plans stay out of
     const admin = new AdminController(
       db as Database,
       {} as WalletService,
-      { authorize: async () => actor.id } as unknown as StaffAccess,
+      {
+        authorize: async () => actor.id,
+        resolveStaff: async () => ({ permissions: ["customers:write"] }),
+      } as unknown as StaffAccess,
     );
     const plan = await db.plan.create({
       data: {
@@ -362,8 +366,39 @@ test("account erasure protects provider follow-up and archived plans stay out of
         planId: plan.id,
       }),
     ).rejects.toMatchObject({ response: { code: "PLAN_ARCHIVED" } });
+    const disabled = await admin.change(undefined, {
+      action: "updateProduct",
+      id: product.id,
+      status: "disabled",
+      expectedLifecycleValue: "active",
+    });
+    const undone = await admin.change(undefined, {
+      action: "updateProduct",
+      id: product.id,
+      status: "active",
+      expectedLifecycleValue: "disabled",
+      undoOf: disabled.auditId,
+    });
     await expect(
-      admin.deleteAccount(undefined, account.id),
+      db.adminAuditLog.findUnique({ where: { id: undone.auditId } }),
+    ).resolves.toMatchObject({ after: { undoOf: disabled.auditId } });
+    await admin.change(undefined, {
+      action: "updateProduct",
+      id: product.id,
+      status: "disabled",
+      expectedLifecycleValue: "active",
+    });
+    await expect(
+      admin.change(undefined, {
+        action: "updateProduct",
+        id: product.id,
+        status: "active",
+        expectedLifecycleValue: "disabled",
+        undoOf: disabled.auditId,
+      }),
+    ).rejects.toMatchObject({ response: { code: "LIFECYCLE_STATE_CHANGED" } });
+    await expect(
+      admin.deleteAccount(undefined, account.id, { reason: "owner_request" }),
     ).resolves.toMatchObject({
       status: "deleted",
       email: null,
@@ -391,7 +426,101 @@ test("account erasure protects provider follow-up and archived plans stay out of
         reason: "Test override",
       }),
     ).rejects.toMatchObject({ response: { code: "ACCOUNT_DELETED" } });
+    await expect(
+      db.adminAuditLog.findFirst({
+        where: { action: "account.delete", targetId: account.id },
+      }),
+    ).resolves.toMatchObject({ after: { reason: "owner_request" } });
+    await db.adminTask.createMany({
+      data: Array.from({ length: 101 }, (_, index) => ({
+        kind: "test",
+        dedupeKey: `recent:${index}`,
+        status: "resolved",
+        createdAt: new Date(Date.now() + 1000),
+        resolvedAt: new Date(),
+      })),
+    });
+    await expect(admin.catalog()).resolves.toMatchObject({
+      tasks: expect.arrayContaining([
+        expect.objectContaining({ id: tasks[0]!.id, status: "open" }),
+      ]),
+    });
+
+    const now = new Date("2027-01-10T00:00:00Z");
+    const daysAgo = (days: number) =>
+      new Date(now.getTime() - days * 86_400_000);
+    await db.adminTask.update({
+      where: { id: tasks[0]!.id },
+      data: { createdAt: daysAgo(120) },
+    });
+    await db.adminTask.createMany({
+      data: [
+        {
+          kind: "test",
+          dedupeKey: "closed-old",
+          status: "resolved",
+          resolvedAt: daysAgo(91),
+        },
+        {
+          kind: "test",
+          dedupeKey: "closed-boundary",
+          status: "resolved",
+          resolvedAt: daysAgo(90),
+        },
+      ],
+    });
+    await db.billingWebhookEvent.createMany({
+      data: [
+        {
+          source: "paddle",
+          externalEventId: "old-processed",
+          status: "processed",
+          receivedAt: daysAgo(31),
+          payload: { sample: true },
+        },
+        {
+          source: "paddle",
+          externalEventId: "boundary",
+          status: "processed",
+          receivedAt: daysAgo(30),
+          payload: { sample: true },
+        },
+        {
+          source: "paddle",
+          externalEventId: "old-pending",
+          status: "received",
+          receivedAt: daysAgo(31),
+          payload: { sample: true },
+        },
+      ],
+    });
+    await cleanUpTechnicalData(db as Database, now);
+    await expect(
+      db.adminTask.findUnique({ where: { id: tasks[0]!.id } }),
+    ).resolves.toMatchObject({ status: "open" });
+    await expect(
+      db.adminTask.findUnique({ where: { dedupeKey: "closed-old" } }),
+    ).resolves.toBeNull();
+    await expect(
+      db.adminTask.findUnique({ where: { dedupeKey: "closed-boundary" } }),
+    ).resolves.not.toBeNull();
+    await expect(
+      db.billingWebhookEvent.findMany({ orderBy: { externalEventId: "asc" } }),
+    ).resolves.toMatchObject([
+      { externalEventId: "boundary", payload: { sample: true } },
+      { externalEventId: "old-pending", payload: { sample: true } },
+      { externalEventId: "old-processed", payload: null, payloadPurgedAt: now },
+    ]);
+    await expect(
+      db.billingWebhookEvent.createMany({
+        skipDuplicates: true,
+        data: [{ source: "paddle", externalEventId: "old-processed" }],
+      }),
+    ).resolves.toEqual({ count: 0 });
     await admin.change(undefined, { action: "resolveTask", id: tasks[0]!.id });
+    await expect(
+      admin.change(undefined, { action: "resolveTask", id: tasks[0]!.id }),
+    ).rejects.toMatchObject({ response: { code: "LIFECYCLE_STATE_CHANGED" } });
     await expect(
       db.adminTask.findUnique({ where: { id: tasks[0]!.id } }),
     ).resolves.toMatchObject({ status: "resolved", details: {} });
