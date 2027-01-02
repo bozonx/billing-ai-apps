@@ -30,7 +30,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "success"): void;
-  (e: "delete"): void;
 }>();
 
 const isOpen = defineModel<boolean>("open", { default: false });
@@ -719,24 +718,7 @@ async function onSubmit() {
         <USwitch v-model="publishImmediately" />
       </div>
 
-      <div
-        class="flex items-center gap-2 pt-2 border-t border-default"
-        :class="isEditMode ? 'justify-between' : 'justify-end'"
-      >
-        <UButton
-          v-if="isEditMode"
-          type="button"
-          color="error"
-          variant="ghost"
-          size="sm"
-          icon="i-lucide-trash-2"
-          @click="
-            isOpen = false;
-            emit('delete');
-          "
-        >
-          {{ t("common.delete") }}
-        </UButton>
+      <div class="flex justify-end gap-2 pt-2 border-t border-default">
         <div class="flex items-center gap-2">
           <UButton
             color="neutral"

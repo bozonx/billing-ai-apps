@@ -6,6 +6,7 @@ import {
   formatAdminCell,
 } from "~/utils/admin-definitions";
 
+import type { DropdownMenuItem } from "@nuxt/ui";
 import type { AdminFieldScope } from "~/utils/admin-field-config";
 import { getAdminPlanPath } from "~/utils/admin-navigation";
 import AdminSortableRow from "./AdminSortableRow.vue";
@@ -572,9 +573,71 @@ function getDetailLink(row: unknown): string | null {
   return null;
 }
 
-function onDeleteFromEditModal() {
-  if (!selectedRow.value) return;
-  openDeleteConfirm(selectedRow.value);
+function rowMenuItems(row: Row): DropdownMenuItem[] {
+  const items: DropdownMenuItem[] = [];
+  const record = row as Record<string, unknown>;
+  if (canWriteSection.value) {
+    if (lifecycleAction.value) {
+      items.push({
+        label: lifecycleLabel(row),
+        onSelect: () => changeLifecycle(row),
+      });
+    }
+    if (publishTarget.value && !record.publishedAt) {
+      items.push({
+        label: t("admin.lifecycle.publish"),
+        icon: "i-lucide-rocket",
+        onSelect: () => openPublishModal(row),
+      });
+    }
+    if (props.section === "versions" && !record.revokedAt) {
+      if (record.publishedAt) {
+        items.push({
+          label: t("admin.lifecycle.endVersion"),
+          icon: "i-lucide-calendar-off",
+          onSelect: () => openEndVersionModal(row),
+        });
+      }
+      items.push({
+        label: t("admin.lifecycle.revokeVersion"),
+        icon: "i-lucide-ban",
+        color: "warning",
+        onSelect: () => openRevokeVersionConfirm(row),
+      });
+    }
+    if (props.section === "keys" && record.status !== "revoked") {
+      items.push({
+        label: t("admin.lifecycle.revokeKey"),
+        icon: "i-lucide-shield-off",
+        color: "warning",
+        onSelect: () => openRevokeKeyConfirm(row),
+      });
+    }
+    if (props.section === "webhookEndpoints") {
+      items.push(
+        {
+          label: t("admin.lifecycle.sendTestWebhook"),
+          icon: "i-lucide-send",
+          disabled: record.status !== "active",
+          onSelect: () => triggerTestWebhook(row),
+        },
+        {
+          label: t("admin.lifecycle.rotateWebhookSecret"),
+          icon: "i-lucide-refresh-cw",
+          onSelect: () => openRotateWebhookConfirm(row),
+        },
+      );
+    }
+  }
+  if (hasDelete.value && canEditRow(row)) {
+    items.push({
+      label: t("common.delete"),
+      icon: "i-lucide-trash-2",
+      color: "error",
+      onSelect: () => openDeleteConfirm(row),
+    });
+  }
+  return items;
 }
 
 function openEditModal(row: unknown) {
@@ -605,7 +668,6 @@ async function confirmDelete() {
 
   if (success) {
     isDeleteConfirmOpen.value = false;
-    isEntityModalOpen.value = false;
     rowToDelete.value = null;
   }
 }
@@ -1142,86 +1204,6 @@ async function confirmDelete() {
                 <slot name="row-actions" :row="row" />
 
                 <template v-if="canWriteSection">
-                  <!-- Publish draft version / rate / markup -->
-                  <UButton
-                    v-if="publishTarget && !(row as any).publishedAt"
-                    color="success"
-                    variant="soft"
-                    size="xs"
-                    icon="i-lucide-rocket"
-                    :title="t('admin.lifecycle.publish')"
-                    @click="openPublishModal(row)"
-                  >
-                    {{ t("admin.lifecycle.publish") }}
-                  </UButton>
-
-                  <!-- End version sales -->
-                  <UButton
-                    v-if="
-                      section === 'versions' &&
-                      (row as any).publishedAt &&
-                      !(row as any).revokedAt
-                    "
-                    color="neutral"
-                    variant="ghost"
-                    size="xs"
-                    icon="i-lucide-calendar-off"
-                    :title="t('admin.lifecycle.endVersion')"
-                    @click="openEndVersionModal(row)"
-                  />
-
-                  <!-- Revoke plan version -->
-                  <UButton
-                    v-if="section === 'versions' && !(row as any).revokedAt"
-                    color="warning"
-                    variant="ghost"
-                    size="xs"
-                    icon="i-lucide-ban"
-                    :title="t('admin.lifecycle.revokeVersion')"
-                    @click="openRevokeVersionConfirm(row)"
-                  />
-
-                  <!-- Revoke API key -->
-                  <UButton
-                    v-if="
-                      section === 'keys' && (row as any).status !== 'revoked'
-                    "
-                    color="warning"
-                    variant="soft"
-                    size="xs"
-                    icon="i-lucide-shield-off"
-                    :title="t('admin.lifecycle.revokeKey')"
-                    @click="openRevokeKeyConfirm(row)"
-                  >
-                    {{ t("admin.lifecycle.revokeKey") }}
-                  </UButton>
-
-                  <!-- Webhook endpoint actions -->
-                  <UButton
-                    v-if="section === 'webhookEndpoints'"
-                    color="neutral"
-                    variant="soft"
-                    size="xs"
-                    icon="i-lucide-send"
-                    :title="t('admin.lifecycle.sendTestWebhook')"
-                    :disabled="
-                      (row as Record<string, any>)?.status !== 'active'
-                    "
-                    :loading="admin.busy"
-                    @click="triggerTestWebhook(row)"
-                  >
-                    {{ t("admin.lifecycle.sendTestWebhook") }}
-                  </UButton>
-                  <UButton
-                    v-if="section === 'webhookEndpoints'"
-                    color="warning"
-                    variant="ghost"
-                    size="xs"
-                    icon="i-lucide-refresh-cw"
-                    :title="t('admin.lifecycle.rotateWebhookSecret')"
-                    @click="openRotateWebhookConfirm(row)"
-                  />
-
                   <!-- Resolve / Dismiss AdminTask -->
                   <UButton
                     v-if="section === 'tasks' && (row as any).status === 'open'"
@@ -1255,7 +1237,9 @@ async function confirmDelete() {
                 </template>
 
                 <UButton
-                  v-if="canWriteSection && lifecycleAction"
+                  v-if="
+                    getDetailLink(row) && canWriteSection && lifecycleAction
+                  "
                   size="xs"
                   color="neutral"
                   variant="ghost"
@@ -1272,6 +1256,12 @@ async function confirmDelete() {
                   icon="i-lucide-pencil"
                   :title="t('common.edit')"
                   @click="openEditModal(row)"
+                />
+
+                <AdminRowActionsMenu
+                  v-if="!getDetailLink(row)"
+                  :items="rowMenuItems(row)"
+                  :disabled="admin.busy"
                 />
 
                 <UButton
@@ -1309,8 +1299,7 @@ async function confirmDelete() {
     :initial-data="selectedRow"
     :locked-fields="lockedFields"
     :scope="scope"
-    :can-delete="hasDelete && !isImmutablePublishedRow(selectedRow)"
-    @delete="onDeleteFromEditModal"
+    :lifecycle-field="lifecycleAction?.[1]"
   />
 
   <!-- Delete Confirmation Modal -->

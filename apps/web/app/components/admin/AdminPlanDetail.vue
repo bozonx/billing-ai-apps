@@ -805,11 +805,32 @@ async function onSaveOffer() {
   }
 }
 
-async function onToggleOfferActive(offer: Record<string, any>) {
-  await admin.executeAction("updateOffer", ["id", "isActive"], {
-    id: offer.id,
-    isActive: !offer.isActive,
-  });
+function offerMenuItems(offer: Record<string, any>): DropdownMenuItem[] {
+  const items: DropdownMenuItem[] = [
+    {
+      label: offer.isActive
+        ? t("admin.planDetail.offerPauseTooltip")
+        : t("admin.planDetail.offerResumeTooltip"),
+      icon: offer.isActive ? "i-lucide-pause" : "i-lucide-play",
+      onSelect: () =>
+        lifecycle.apply(
+          offer.id,
+          "updateOffer",
+          "isActive",
+          offer.isActive,
+          !offer.isActive,
+        ),
+    },
+  ];
+  if (isOfferDraft(offer)) {
+    items.push({
+      label: t("common.delete"),
+      icon: "i-lucide-trash-2",
+      color: "error",
+      onSelect: () => openDeleteOfferConfirm(offer),
+    });
+  }
+  return items;
 }
 
 const pendingDeleteOffer = ref<{ id: string; code: string } | null>(null);
@@ -839,6 +860,60 @@ async function confirmDeleteOffer() {
   } finally {
     isDeletingOffer.value = false;
   }
+}
+
+function versionMenuItems(pv: Record<string, any>): DropdownMenuItem[] {
+  if (!pv.publishedAt) {
+    return [
+      {
+        label: t("admin.planDetail.viewVersion"),
+        icon: "i-lucide-eye",
+        onSelect: () => openViewVersionModal(pv),
+      },
+      {
+        label: t("admin.routes.publishNow"),
+        icon: "i-lucide-check-circle",
+        onSelect: () => openPublishVersionConfirm(pv),
+      },
+      {
+        label: t("admin.planDetail.schedulePublish"),
+        icon: "i-lucide-calendar-clock",
+        onSelect: () => openSchedulePublishModal(pv),
+      },
+      {
+        label: t("common.delete"),
+        icon: "i-lucide-trash-2",
+        color: "error",
+        onSelect: () => openDeleteVersionConfirm(pv),
+      },
+    ];
+  }
+
+  const items: DropdownMenuItem[] = [
+    {
+      label: t("admin.routes.cloneVersion"),
+      icon: "i-lucide-copy-plus",
+      onSelect: () => openCloneVersionModal(pv),
+    },
+  ];
+  const status = getVersionStatus(pv);
+  if (status === "active" || status === "scheduled") {
+    if (!pv.effectiveTo) {
+      items.push({
+        label: t("admin.planDetail.endVersion"),
+        icon: "i-lucide-calendar-x",
+        color: "warning",
+        onSelect: () => openEndVersionModal(pv),
+      });
+    }
+    items.push({
+      label: t("admin.planDetail.revokeVersion"),
+      icon: "i-lucide-ban",
+      color: "error",
+      onSelect: () => openRevokeConfirm(pv),
+    });
+  }
+  return items;
 }
 
 function openCreateVersionModal() {
@@ -1767,6 +1842,7 @@ async function confirmDelete() {
                 <td class="px-4 py-3 text-right whitespace-nowrap">
                   <div class="flex items-center justify-end gap-1.5">
                     <UButton
+                      v-if="pv.publishedAt"
                       color="neutral"
                       variant="ghost"
                       size="xs"
@@ -1783,60 +1859,13 @@ async function confirmDelete() {
                       :title="t('common.edit')"
                       @click="openEditVersionModal(pv)"
                     />
-                    <UButton
-                      v-if="!pv.publishedAt"
-                      color="primary"
-                      variant="subtle"
-                      size="xs"
-                      icon="i-lucide-check-circle"
-                      :loading="isPublishingId === pv.id"
-                      @click="openPublishVersionConfirm(pv)"
-                    >
-                      {{ t("admin.routes.publishNow") }}
-                    </UButton>
-                    <UButton
-                      v-if="!pv.publishedAt"
-                      color="neutral"
-                      variant="ghost"
-                      size="xs"
-                      icon="i-lucide-calendar-clock"
-                      :title="t('admin.planDetail.schedulePublish')"
-                      @click="openSchedulePublishModal(pv)"
-                    />
-                    <UButton
-                      v-if="pv.publishedAt"
-                      color="neutral"
-                      variant="ghost"
-                      size="xs"
-                      icon="i-lucide-copy-plus"
-                      :title="t('admin.routes.cloneVersion')"
-                      @click="openCloneVersionModal(pv)"
-                    />
-                    <UButton
-                      v-if="
-                        (getVersionStatus(pv) === 'active' ||
-                          getVersionStatus(pv) === 'scheduled') &&
-                        !pv.effectiveTo
+                    <AdminRowActionsMenu
+                      :items="versionMenuItems(pv)"
+                      :disabled="
+                        admin.busy ||
+                        isPublishingId !== null ||
+                        isRevokingId !== null
                       "
-                      color="warning"
-                      variant="ghost"
-                      size="xs"
-                      icon="i-lucide-calendar-x"
-                      :title="t('admin.planDetail.endVersion')"
-                      @click="openEndVersionModal(pv)"
-                    />
-                    <UButton
-                      v-if="
-                        getVersionStatus(pv) === 'active' ||
-                        getVersionStatus(pv) === 'scheduled'
-                      "
-                      color="error"
-                      variant="ghost"
-                      size="xs"
-                      icon="i-lucide-ban"
-                      :loading="isRevokingId === pv.id"
-                      :title="t('admin.planDetail.revokeVersion')"
-                      @click="openRevokeConfirm(pv)"
                     />
                   </div>
                 </td>
@@ -1977,23 +2006,6 @@ async function confirmDelete() {
                 <td class="px-4 py-3 text-right whitespace-nowrap">
                   <div class="flex items-center justify-end gap-1.5">
                     <UTooltip
-                      :text="
-                        offer.isActive
-                          ? t('admin.planDetail.offerPauseTooltip')
-                          : t('admin.planDetail.offerResumeTooltip')
-                      "
-                    >
-                      <UButton
-                        color="neutral"
-                        variant="ghost"
-                        size="xs"
-                        :icon="
-                          offer.isActive ? 'i-lucide-pause' : 'i-lucide-play'
-                        "
-                        @click="onToggleOfferActive(offer)"
-                      />
-                    </UTooltip>
-                    <UTooltip
                       v-if="isOfferDraft(offer)"
                       :text="t('admin.planDetail.offerEditTooltip')"
                     >
@@ -2005,6 +2017,10 @@ async function confirmDelete() {
                         @click="openEditOfferModal(offer)"
                       />
                     </UTooltip>
+                    <AdminRowActionsMenu
+                      :items="offerMenuItems(offer)"
+                      :disabled="admin.busy"
+                    />
                   </div>
                 </td>
               </tr>
@@ -2133,24 +2149,7 @@ async function confirmDelete() {
             icon="i-lucide-alert-circle"
           />
 
-          <div
-            class="flex items-center gap-2 pt-2"
-            :class="editingOfferId ? 'justify-between' : 'justify-end'"
-          >
-            <UButton
-              v-if="editingOfferId"
-              type="button"
-              color="error"
-              variant="ghost"
-              icon="i-lucide-trash-2"
-              :disabled="isOfferSubmitting"
-              @click="
-                isOfferModalOpen = false;
-                openDeleteOfferConfirm({ id: editingOfferId });
-              "
-            >
-              {{ t("common.delete") }}
-            </UButton>
+          <div class="flex items-center justify-end gap-2 pt-2">
             <div class="flex items-center gap-2">
               <UButton
                 type="button"

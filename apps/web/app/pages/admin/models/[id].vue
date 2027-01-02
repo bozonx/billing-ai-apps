@@ -18,6 +18,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const admin = useAdminStore();
+const { activityItem } = useProductModelActivity();
 
 const modelId = computed(() => String(route.params.id || ""));
 
@@ -158,6 +159,36 @@ function openEditProductModal(ap: {
 }) {
   editingProduct.value = ap;
   isAssignProductModalOpen.value = true;
+}
+
+function priceMenuItems(pv: Record<string, any>): DropdownMenuItem[] {
+  if (pv.publishedAt) {
+    return [
+      {
+        label: t("admin.routes.cloneVersion"),
+        icon: "i-lucide-copy-plus",
+        onSelect: () => openClonePriceModal(pv.items || []),
+      },
+    ];
+  }
+  return [
+    {
+      label: t("admin.routes.viewPriceVersion"),
+      icon: "i-lucide-eye",
+      onSelect: () => openViewPriceModal(pv),
+    },
+    {
+      label: t("admin.routes.publishNow"),
+      icon: "i-lucide-check-circle",
+      onSelect: () => onPublishPrice(pv.id, pv.effectiveFrom),
+    },
+    {
+      label: t("common.delete"),
+      icon: "i-lucide-trash-2",
+      color: "error",
+      onSelect: () => openDeletePriceConfirm(pv),
+    },
+  ];
 }
 
 function getApprovedByTooltip(approvedBy?: unknown): string | undefined {
@@ -858,6 +889,7 @@ async function confirmDeleteModel() {
                 <td class="px-4 py-3 text-right whitespace-nowrap">
                   <div class="flex items-center justify-end gap-1.5">
                     <UButton
+                      v-if="pv.publishedAt"
                       color="neutral"
                       variant="ghost"
                       size="xs"
@@ -874,25 +906,9 @@ async function confirmDeleteModel() {
                       :title="t('common.edit')"
                       @click="openEditPriceModal(pv)"
                     />
-                    <UButton
-                      v-if="!pv.publishedAt"
-                      color="primary"
-                      variant="subtle"
-                      size="xs"
-                      icon="i-lucide-check-circle"
-                      :loading="isPublishingId === pv.id"
-                      @click="onPublishPrice(pv.id, pv.effectiveFrom)"
-                    >
-                      {{ t("admin.routes.publishNow") }}
-                    </UButton>
-                    <UButton
-                      v-if="pv.publishedAt"
-                      color="neutral"
-                      variant="ghost"
-                      size="xs"
-                      icon="i-lucide-copy-plus"
-                      :title="t('admin.routes.cloneVersion')"
-                      @click="openClonePriceModal(pv.items || [])"
+                    <AdminRowActionsMenu
+                      :items="priceMenuItems(pv)"
+                      :disabled="admin.busy || isPublishingId !== null"
                     />
                   </div>
                 </td>
@@ -1017,6 +1033,18 @@ async function confirmDeleteModel() {
                       icon="i-lucide-pencil"
                       :title="t('common.edit')"
                       @click="openEditProductModal(ap)"
+                    />
+                    <AdminRowActionsMenu
+                      :items="[
+                        activityItem(ap.productId, aiModel.id, ap.isActive),
+                        {
+                          label: t('common.delete'),
+                          icon: 'i-lucide-trash-2',
+                          color: 'error',
+                          onSelect: () => openRemoveProductConfirm(ap),
+                        },
+                      ]"
+                      :disabled="admin.busy"
                     />
                   </div>
                 </td>
@@ -1255,9 +1283,6 @@ async function confirmDeleteModel() {
         :initial-items="clonePriceItems"
         :edit-version="editingPriceVersion"
         @success="admin.load()"
-        @delete="
-          editingPriceVersion && openDeletePriceConfirm(editingPriceVersion)
-        "
       />
 
       <!-- Assign / Edit Product Modal -->
@@ -1266,7 +1291,6 @@ async function confirmDeleteModel() {
         :model-id="aiModel.id"
         :edit-product="editingProduct"
         @success="admin.load()"
-        @delete="editingProduct && openRemoveProductConfirm(editingProduct)"
       />
 
       <AppConfirmModal

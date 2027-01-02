@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from "@nuxt/ui";
 definePageMeta({ layout: "admin" });
 
 type Visibility = "public" | "unlisted" | "archived";
@@ -21,6 +22,7 @@ interface CreditPackRow {
 
 const { t, locale } = useI18n();
 const admin = useAdminStore();
+const lifecycle = useCatalogLifecycle();
 const { product, productCreditPacks } = useAdminProduct();
 
 useHead({
@@ -154,7 +156,6 @@ function openEditModal(pack: CreditPackRow) {
   const creditsNum = Number(pack.creditsMilli ?? 0) / 1000;
   formCredits.value = Number.isFinite(creditsNum) ? String(creditsNum) : "0";
   formValidityDays.value = Number(pack.validityDays ?? 365);
-  formVisibility.value = pack.visibility ?? "public";
 
   const titleMap = readLocalizedField(pack.display, "title");
   const descMap = readLocalizedField(pack.display, "description");
@@ -248,11 +249,10 @@ async function submitForm() {
       ok = await admin.updateEntity(
         "creditPack",
         editingPack.value.id,
-        ["creditsMilli", "validityDays", "visibility", "display"],
+        ["creditsMilli", "validityDays", "display"],
         {
           creditsMilli,
           validityDays,
-          visibility: formVisibility.value,
           display,
         },
       );
@@ -297,6 +297,29 @@ function openDeleteModal(pack: CreditPackRow) {
   isDeleteModalOpen.value = true;
 }
 
+function packMenuItems(pack: CreditPackRow): DropdownMenuItem[] {
+  const items: DropdownMenuItem[] = visibilityOptions.value
+    .filter(({ value }) => value !== pack.visibility)
+    .map(({ value, label }) => ({
+      label,
+      onSelect: () =>
+        lifecycle.apply(
+          pack.id,
+          "updateCreditPack",
+          "visibility",
+          pack.visibility,
+          value,
+        ),
+    }));
+  items.push({
+    label: t("common.delete"),
+    icon: "i-lucide-trash-2",
+    color: "error",
+    onSelect: () => openDeleteModal(pack),
+  });
+  return items;
+}
+
 async function confirmDelete() {
   if (!deletingPack.value) return;
   isDeleting.value = true;
@@ -304,9 +327,7 @@ async function confirmDelete() {
     const ok = await admin.deleteEntity("creditPack", deletingPack.value.id);
     if (ok) {
       isDeleteModalOpen.value = false;
-      isModalOpen.value = false;
       deletingPack.value = null;
-      editingPack.value = null;
     }
   } finally {
     isDeleting.value = false;
@@ -433,6 +454,10 @@ async function confirmDelete() {
                   :title="t('common.edit')"
                   @click="openEditModal(pack)"
                 />
+                <AdminRowActionsMenu
+                  :items="packMenuItems(pack)"
+                  :disabled="admin.busy"
+                />
               </td>
             </tr>
           </tbody>
@@ -516,7 +541,7 @@ async function confirmDelete() {
             </UFormField>
           </div>
 
-          <UFormField :label="t('admin.fields.visibility')">
+          <UFormField v-if="!editingPack" :label="t('admin.fields.visibility')">
             <UFieldGroup
               role="group"
               :aria-label="t('admin.fields.visibility')"
@@ -599,19 +624,7 @@ async function confirmDelete() {
       </template>
 
       <template #footer>
-        <div
-          class="flex w-full items-center gap-2"
-          :class="editingPack ? 'justify-between' : 'justify-end'"
-        >
-          <UButton
-            v-if="editingPack"
-            color="error"
-            variant="ghost"
-            icon="i-lucide-trash-2"
-            @click="openDeleteModal(editingPack)"
-          >
-            {{ t("common.delete") }}
-          </UButton>
+        <div class="flex w-full items-center justify-end gap-2">
           <div class="flex items-center gap-2">
             <UButton
               color="neutral"

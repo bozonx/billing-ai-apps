@@ -8,6 +8,7 @@ import {
   type ProviderCredentialStatus,
   type ProviderCredentialTestResult,
 } from "@billing/contracts";
+import type { DropdownMenuItem } from "@nuxt/ui";
 import { errorMessageKey } from "~/utils/api-error";
 
 const props = defineProps<{
@@ -37,6 +38,7 @@ const formTestFeedback = ref<{ ok: boolean; message: string } | null>(null);
 let formRevision = 0;
 const deletingRow = ref<ProductCredentialRow | null>(null);
 const deleting = ref(false);
+const updatingStatus = ref(false);
 
 const form = reactive({
   provider: AI_PROVIDERS[0] ?? "openai",
@@ -113,7 +115,6 @@ async function submit() {
     const config = buildConfig();
     if (editingRow.value) {
       const body: Record<string, unknown> = {
-        status: form.status,
         config,
       };
       if (form.apiKey.trim()) body.apiKey = form.apiKey.trim();
@@ -198,6 +199,56 @@ async function testForm() {
   } finally {
     testingForm.value = false;
   }
+}
+
+async function toggleStatus(row: ProductCredentialRow) {
+  updatingStatus.value = true;
+  actionFeedback.value = null;
+  try {
+    await $fetch(`${credentialsUrl.value}/${row.id}/update`, {
+      method: "POST",
+      body: { status: row.status === "active" ? "disabled" : "active" },
+      headers: admin.authHeaders(),
+    });
+    await admin.load();
+  } catch (err) {
+    actionFeedback.value = {
+      id: row.id,
+      ok: false,
+      message: t(errorMessageKey(err)),
+    };
+  } finally {
+    updatingStatus.value = false;
+  }
+}
+
+function credentialMenuItems(row: ProductCredentialRow): DropdownMenuItem[] {
+  const items: DropdownMenuItem[] = [
+    {
+      label:
+        row.status === "active"
+          ? t("admin.lifecycle.disable")
+          : t("admin.lifecycle.enable"),
+      icon: row.status === "active" ? "i-lucide-pause" : "i-lucide-play",
+      onSelect: () => toggleStatus(row),
+    },
+  ];
+  if (supportsProviderCredentialTest(row.provider)) {
+    items.push({
+      label: t("admin.providerCredentials.test"),
+      icon: "i-lucide-activity",
+      onSelect: () => testRow(row),
+    });
+  }
+  items.push({
+    label: t("common.delete"),
+    icon: "i-lucide-trash-2",
+    color: "error",
+    onSelect: () => {
+      deletingRow.value = row;
+    },
+  });
+  return items;
 }
 
 async function confirmDelete() {
@@ -301,18 +352,6 @@ async function confirmDelete() {
             </td>
             <td v-if="canWrite" class="px-4 py-3 text-right whitespace-nowrap">
               <UButton
-                v-if="supportsProviderCredentialTest(row.provider)"
-                color="neutral"
-                variant="ghost"
-                size="xs"
-                icon="i-lucide-activity"
-                :loading="testingId === row.id"
-                :disabled="testingId !== null"
-                @click="testRow(row)"
-              >
-                {{ t("admin.providerCredentials.test") }}
-              </UButton>
-              <UButton
                 color="neutral"
                 variant="ghost"
                 size="xs"
@@ -321,6 +360,10 @@ async function confirmDelete() {
               >
                 {{ t("common.edit") }}
               </UButton>
+              <AdminRowActionsMenu
+                :items="credentialMenuItems(row)"
+                :disabled="testingId !== null || updatingStatus"
+              />
             </td>
           </tr>
         </tbody>
@@ -401,7 +444,10 @@ async function confirmDelete() {
               <UInput v-model="form.region" class="w-full" />
             </UFormField>
           </div>
-          <UFormField :label="t('admin.providerCredentials.status')">
+          <UFormField
+            v-if="!editingRow"
+            :label="t('admin.providerCredentials.status')"
+          >
             <USwitch
               v-model="formActive"
               :label="t(localeKeyFor(adminValues, form.status))"
@@ -430,22 +476,7 @@ async function confirmDelete() {
         </form>
       </template>
       <template #footer>
-        <div
-          class="flex w-full items-center gap-2"
-          :class="editingRow ? 'justify-between' : 'justify-end'"
-        >
-          <UButton
-            v-if="editingRow"
-            color="error"
-            variant="ghost"
-            icon="i-lucide-trash-2"
-            @click="
-              deletingRow = editingRow;
-              isModalOpen = false;
-            "
-          >
-            {{ t("common.delete") }}
-          </UButton>
+        <div class="flex w-full items-center justify-end gap-2">
           <div class="flex items-center gap-2">
             <UButton
               color="neutral"

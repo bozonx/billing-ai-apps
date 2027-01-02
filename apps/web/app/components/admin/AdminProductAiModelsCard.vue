@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from "@nuxt/ui";
 import type { AdminFieldScope } from "~/utils/admin-field-config";
 import { formatCredits } from "~/utils/credits";
 import { formatMarkupTierSummary } from "~/utils/markup-helpers";
@@ -17,6 +18,7 @@ const props = defineProps<{
 
 const { t, locale } = useI18n();
 const admin = useAdminStore();
+const { activityItem } = useProductModelActivity();
 
 // Lookup map for AI models catalog
 const modelsById = computed(() => {
@@ -130,21 +132,20 @@ function hasPositiveMinCharge(value: unknown): boolean {
 // ProductAiModel modal state (edit existing) + dedicated assign modal (create/batch)
 const isModelModalOpen = ref(false);
 const selectedProductModel = ref<Record<string, any>>({});
-const canDeleteSelectedModel = computed(
-  () =>
-    !(admin.catalog.margin ?? []).some((row) => {
-      const usage = row as {
-        productId?: string;
-        modelId?: string;
-        requests?: number;
-      };
-      return (
-        usage.productId === props.productId &&
-        usage.modelId === selectedProductModel.value.modelId &&
-        Number(usage.requests) > 0
-      );
-    }),
-);
+function canDeleteModel(modelId: string) {
+  return !(admin.catalog.margin ?? []).some((row) => {
+    const usage = row as {
+      productId?: string;
+      modelId?: string;
+      requests?: number;
+    };
+    return (
+      usage.productId === props.productId &&
+      usage.modelId === modelId &&
+      Number(usage.requests) > 0
+    );
+  });
+}
 const isAssignModelsModalOpen = ref(false);
 
 function openAssignModelModal() {
@@ -156,9 +157,17 @@ function openEditModelModal(pm: Record<string, any>) {
   isModelModalOpen.value = true;
 }
 
-function onDeleteFromModelModal() {
-  isModelModalOpen.value = false;
-  openDeleteModelConfirm(selectedProductModel.value);
+function modelMenuItems(pm: Record<string, any>): DropdownMenuItem[] {
+  const items = [activityItem(props.productId, pm.modelId, pm.isActive)];
+  if (canDeleteModel(pm.modelId)) {
+    items.push({
+      label: t("common.delete"),
+      icon: "i-lucide-trash-2",
+      color: "error",
+      onSelect: () => openDeleteModelConfirm(pm),
+    });
+  }
+  return items;
 }
 
 // Delete productAiModel confirmation
@@ -410,18 +419,7 @@ async function onPublishMarkup(markup: Record<string, any>) {
             </span>
           </div>
           <div class="flex items-center gap-1">
-            <!-- Draft actions: Publish, Edit, Delete -->
             <template v-if="!mk.publishedAt">
-              <UButton
-                color="success"
-                variant="soft"
-                size="xs"
-                icon="i-lucide-rocket"
-                :loading="publishingMarkupId === String(mk.id)"
-                @click="onPublishMarkup(mk)"
-              >
-                {{ t("admin.productDetail.aiEconomy.publish") }}
-              </UButton>
               <UButton
                 color="neutral"
                 variant="ghost"
@@ -429,6 +427,16 @@ async function onPublishMarkup(markup: Record<string, any>) {
                 icon="i-lucide-pencil"
                 :aria-label="t('common.edit')"
                 @click="openEditMarkupModal(mk)"
+              />
+              <AdminRowActionsMenu
+                :items="[
+                  {
+                    label: t('admin.productDetail.aiEconomy.publish'),
+                    icon: 'i-lucide-rocket',
+                    onSelect: () => onPublishMarkup(mk),
+                  },
+                ]"
+                :disabled="publishingMarkupId !== null"
               />
             </template>
             <!-- Published actions: Clone into a new draft version -->
@@ -545,6 +553,10 @@ async function onPublishMarkup(markup: Record<string, any>) {
                 :aria-label="t('common.edit')"
                 @click="openEditModelModal(row.assignment)"
               />
+              <AdminRowActionsMenu
+                :items="modelMenuItems(row.assignment)"
+                :disabled="admin.busy"
+              />
             </td>
           </tr>
         </tbody>
@@ -568,8 +580,7 @@ async function onPublishMarkup(markup: Record<string, any>) {
     :initial-data="selectedProductModel"
     :locked-fields="['productId']"
     :scope="scope"
-    :can-delete="canDeleteSelectedModel"
-    @delete="onDeleteFromModelModal"
+    lifecycle-field="isActive"
   />
 
   <!-- Dedicated Create / Edit / Clone Markup Modal -->

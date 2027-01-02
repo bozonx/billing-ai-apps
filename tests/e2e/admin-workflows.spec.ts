@@ -393,3 +393,101 @@ test("customer actions and session diagnostics are available on demand", async (
   await page.getByText("Диагностика", { exact: true }).click();
   await expect(reload).toBeVisible();
 });
+
+test("limit policy activity and deletion are available from the row menu", async ({
+  page,
+}) => {
+  const product = {
+    id: "product",
+    code: "product",
+    name: "Product",
+    status: "active",
+  };
+  const policy = {
+    id: "policy",
+    productId: product.id,
+    window: "minute",
+    meter: "requests",
+    max: "10",
+    isActive: true,
+  };
+  let deleted = false;
+  const updates: Record<string, unknown>[] = [];
+
+  await page.route("**/auth/admin/session", (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        mode: "oidc",
+        oidcEnabled: true,
+        devEnabled: false,
+      },
+    }),
+  );
+  await page.route("**/api/v1/admin/me", (route) =>
+    route.fulfill({
+      json: {
+        roles: ["admin"],
+        permissions: ["catalog:read", "catalog:write"],
+      },
+    }),
+  );
+  await page.route("**/api/v1/admin/catalog", (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({
+        json: {
+          products: [product],
+          limitPolicies: deleted ? [] : [policy],
+        },
+      });
+    }
+    const body = route.request().postDataJSON();
+    updates.push(body);
+    if (typeof body.isActive === "boolean") policy.isActive = body.isActive;
+    if (body.action === "delete") deleted = true;
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto("/admin/products/product/limits");
+  await page.getByRole("tab", { name: /Политики лимитов/ }).click();
+
+  const row = page.getByRole("row").filter({
+    has: page.getByRole("button", { name: "Редактировать", exact: true }),
+  });
+  const menu = row.getByRole("button", { name: "Ещё", exact: true });
+  await expect(row.getByRole("button")).toHaveCount(2);
+  await row.getByRole("button", { name: "Редактировать" }).click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("switch")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Удалить" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Сохранить" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(updates[0]).toMatchObject({
+    action: "updateLimitPolicy",
+    id: policy.id,
+  });
+  expect(updates[0]).not.toHaveProperty("isActive");
+
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Отключить" }).click();
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: "Включить" })).toBeVisible();
+  expect(updates[1]).toEqual({
+    action: "updateLimitPolicy",
+    id: policy.id,
+    isActive: false,
+    expectedLifecycleValue: true,
+  });
+
+  await page.getByRole("menuitem", { name: "Удалить" }).click();
+  await expect(dialog).toHaveAccessibleName("Подтверждение удаления");
+  await dialog.getByRole("button", { name: "Удалить" }).click();
+  await expect(row).toHaveCount(0);
+  expect(updates[2]).toEqual({
+    action: "delete",
+    target: "limitPolicy",
+    id: policy.id,
+  });
+});

@@ -14,7 +14,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "success"): void;
-  (e: "delete"): void;
 }>();
 
 const isOpen = defineModel<boolean>("open", { default: false });
@@ -68,7 +67,6 @@ watch(
       formError.value = "";
       if (props.editProduct) {
         productId.value = props.editProduct.productId;
-        isActive.value = props.editProduct.isActive;
         requiresText.value = formatRequiresForEdit(props.editProduct.requires);
       } else {
         isActive.value = true;
@@ -111,9 +109,8 @@ async function onSubmit() {
       success = await admin.updateEntity(
         "productAiModel",
         "",
-        ["isActive", "requires"],
+        ["requires"],
         {
-          isActive: isActive.value,
           requires: parsedRequires,
         },
         {
@@ -212,6 +209,7 @@ async function onSubmit() {
         </UFormField>
 
         <div
+          v-if="!isEditMode"
           class="flex items-center justify-between rounded-lg border border-default p-3"
         >
           <div>
@@ -226,24 +224,7 @@ async function onSubmit() {
         </div>
       </div>
 
-      <div
-        class="flex items-center gap-2 pt-2 border-t border-default"
-        :class="isEditMode ? 'justify-between' : 'justify-end'"
-      >
-        <UButton
-          v-if="isEditMode"
-          type="button"
-          color="error"
-          variant="ghost"
-          size="sm"
-          icon="i-lucide-trash-2"
-          @click="
-            isOpen = false;
-            emit('delete');
-          "
-        >
-          {{ t("common.delete") }}
-        </UButton>
+      <div class="flex justify-end gap-2 pt-2 border-t border-default">
         <div class="flex items-center gap-2">
           <UButton
             color="neutral"

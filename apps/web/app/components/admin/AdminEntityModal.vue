@@ -24,7 +24,7 @@ const props = withDefaults(
     disabledFields?: string[];
     disabledFieldHints?: Record<string, string>;
     scope?: AdminFieldScope;
-    canDelete?: boolean;
+    lifecycleField?: string;
   }>(),
   {
     mode: "create",
@@ -33,13 +33,12 @@ const props = withDefaults(
     disabledFields: () => [],
     disabledFieldHints: () => ({}),
     scope: undefined,
-    canDelete: false,
+    lifecycleField: undefined,
   },
 );
 
 const emit = defineEmits<{
   (e: "success"): void;
-  (e: "delete"): void;
 }>();
 
 const isOpen = defineModel<boolean>("open", { default: false });
@@ -65,7 +64,7 @@ const fields = computed(() => {
       adminEditFieldDefinitions[props.action] ??
       adminActionDefinitions[props.action] ??
       []
-    );
+    ).filter((field) => field !== props.lifecycleField);
   }
   return adminActionDefinitions[props.action] ?? [];
 });
@@ -884,21 +883,7 @@ function handleClose() {
           />
         </div>
 
-        <div
-          class="flex items-center gap-3 pt-4"
-          :class="
-            mode === 'edit' && canDelete ? 'justify-between' : 'justify-end'
-          "
-        >
-          <UButton
-            v-if="mode === 'edit' && canDelete"
-            color="error"
-            variant="ghost"
-            icon="i-lucide-trash-2"
-            @click="emit('delete')"
-          >
-            {{ t("common.delete") }}
-          </UButton>
+        <div class="flex justify-end gap-3 pt-4">
           <div class="flex items-center gap-3">
             <UButton color="neutral" variant="ghost" @click="handleClose">
               {{ t("common.cancel") }}
