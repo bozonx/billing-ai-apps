@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { legacyModelCapabilitiesSchema } from "@billing/contracts";
+import {
+  legacyModelCapabilitiesSchema,
+  limitMaxSchema,
+} from "@billing/contracts";
 import {
   adminActionDefinitions,
   adminEditFieldDefinitions,
@@ -13,7 +16,15 @@ import {
 import {
   creditsToMilliString,
   milliToCreditsInput,
+  nanosToUsdInput,
+  usdToNanosString,
 } from "~/utils/markup-helpers";
+
+const limitUnits = {
+  requests: "admin.planDetail.limitUnits.requests",
+  credits: "admin.planDetail.limitUnits.credits",
+  cost_nanos: "admin.planDetail.limitUnits.cost_nanos",
+} as const;
 
 const props = withDefaults(
   defineProps<{
@@ -111,6 +122,17 @@ function initValues() {
     }
     if (field === "creditsMilli") {
       values[field] = milliToCreditsInput(existing ?? "1");
+      continue;
+    }
+    if (props.action === "limitPolicy" && field === "max" && existing != null) {
+      const raw = String(existing);
+      const meter = props.initialData.meter;
+      values[field] =
+        meter === "cost_nanos"
+          ? nanosToUsdInput(raw)
+          : meter === "credits"
+            ? milliToCreditsInput(raw)
+            : raw;
       continue;
     }
     if (existing !== undefined && existing !== null) {
@@ -543,6 +565,21 @@ async function onSubmit() {
     }
     submitValues.creditsMilli = creditsMilli;
   }
+  if (props.action === "limitPolicy") {
+    const raw = String(submitValues.max ?? "").trim();
+    const meter = submitValues.meter;
+    const max =
+      meter === "cost_nanos"
+        ? usdToNanosString(raw)
+        : meter === "credits"
+          ? creditsToMilliString(raw)
+          : raw;
+    if (!limitMaxSchema.safeParse(max).success) {
+      formError.value = t("admin.limits.invalidMax");
+      return;
+    }
+    submitValues.max = max;
+  }
   for (const field of fields.value) {
     const config = getFieldConfig(props.action, field);
     if (
@@ -648,7 +685,11 @@ function handleClose() {
         <UFormField
           v-for="field in mainVisibleFields"
           :key="field"
-          :hint="getFieldHint(field)"
+          :hint="
+            action === 'limitPolicy' && field === 'max' && getFieldHint(field)
+              ? t(localeKeyFor(limitUnits, values.meter))
+              : undefined
+          "
           :description="
             isFieldDisabled(field) ? disabledFieldHints[field] : undefined
           "
@@ -667,8 +708,10 @@ function handleClose() {
                   : t(localeKeyFor(fieldLabels, field))
               }}</span>
               <CommonInfoTooltip
-                v-if="lookupLocaleKey(fieldHints, field)"
-                :text="t(localeKeyFor(fieldHints, field))"
+                v-if="getFieldHint(field) || lookupLocaleKey(fieldHints, field)"
+                :text="
+                  getFieldHint(field) ?? t(localeKeyFor(fieldHints, field))
+                "
                 wide
               />
             </span>
@@ -788,10 +831,19 @@ function handleClose() {
             />
           </template>
 
-          <template v-else-if="field === 'creditsMilli'">
+          <template
+            v-else-if="
+              field === 'creditsMilli' ||
+              (action === 'limitPolicy' && field === 'max')
+            "
+          >
             <UInput
               v-model="values[field]"
-              inputmode="decimal"
+              :inputmode="
+                action === 'limitPolicy' && values.meter === 'requests'
+                  ? 'numeric'
+                  : 'decimal'
+              "
               class="w-full"
               required
             />
@@ -855,14 +907,6 @@ function handleClose() {
             />
           </template>
         </UFormField>
-
-        <UAlert
-          v-if="action === 'limitPolicy' && values.meter === 'cost_nanos'"
-          color="info"
-          variant="subtle"
-          :description="t('admin.limits.costNanosNotice')"
-          icon="i-lucide-info"
-        />
 
         <!-- Active status switch at the bottom of the form -->
         <div

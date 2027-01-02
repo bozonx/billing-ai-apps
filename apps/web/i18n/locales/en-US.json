@@ -1051,11 +1051,11 @@
         "policies": "Limit policies"
       },
       "maxHint": {
-        "requests": "Maximum number of requests per window",
-        "credits": "In milli-credits (1 credit = 1 000)",
-        "cost_nanos": "In nano-USD (1 USD = 1 000 000 000)"
+        "requests": "Maximum number of requests per selected period.",
+        "credits": "Maximum number of credits per selected period.",
+        "cost_nanos": "Maximum total cost of operations per selected period. The application must provide an estimated cost for each operation. Operations without an estimate will be rejected."
       },
-      "costNanosNotice": "When a cost_nanos policy is active, holds without estimatedCostNanos are rejected with COST_ESTIMATE_REQUIRED."
+      "invalidMax": "Enter a valid non-negative threshold. Use a whole number for requests, up to 3 decimal places for credits, and up to 9 for USD."
     },
     "quotaOverPolicy": {
       "mode": "Over-limit mode",
