@@ -175,11 +175,13 @@ export const limitRuleSchema = z
     max: limitMaxSchema,
     feature: z.string().min(1).max(120).optional(),
     resetWith: limitId.optional(),
+    strict: z.boolean().optional(),
     appliesTo: z.enum(["all", "subscription"]).optional(),
     onExhausted: z.enum(["block", "use_purchased"]).optional(),
   })
   .refine(
     (rule) =>
+      (!rule.strict || rule.meter === "credits") &&
       (!rule.resetWith ||
         (typeof rule.window !== "string" && rule.window.type === "session")) &&
       (rule.onExhausted !== "use_purchased" ||
@@ -218,6 +220,7 @@ export const limitStatusSchema = z.object({
       meter: limitMeterSchema,
       window: limitWindowSchema,
       resetWith: z.string().optional(),
+      strict: z.boolean().optional(),
       feature: z.string().optional(),
       appliesTo: z.enum(["all", "subscription"]),
       onExhausted: z.enum(["block", "use_purchased"]),

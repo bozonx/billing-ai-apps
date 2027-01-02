@@ -10,6 +10,8 @@ import {
   limitStatus,
   extendLimits,
   closeLimits,
+  capCreditCharge,
+  hasStrictCreditLimit,
   consumeRequestLimits,
 } from "./limits.js";
 import { accrueGrants } from "./accrual.js";
@@ -1337,7 +1339,7 @@ export class WalletService {
         metered &&
         Date.now() >
           hold.expiresAt.getTime() + product.lateCommitWindowSec * 1000;
-      const charged =
+      const measuredCharge =
         outsideWindow ||
         (metered?.status === "error" && actual?.costNanos === 0n)
           ? 0n
@@ -1345,8 +1347,8 @@ export class WalletService {
       if (
         actual &&
         (action !== "commit" ||
-          charged < 0n ||
-          (!metered && charged > hold.amountMilli) ||
+          measuredCharge < 0n ||
+          (!metered && measuredCharge > hold.amountMilli) ||
           actual.costNanos < 0n)
       )
         fail("INVALID_ACTUAL_USAGE");
@@ -1369,7 +1371,8 @@ export class WalletService {
           });
           if (
             !previous ||
-            previous.creditsChargedMilli !== charged ||
+            (previous.creditsChargedMilli !== measuredCharge &&
+              !(metered && hasStrictCreditLimit(hold.limitReservations))) ||
             previous.costNanos !== actual.costNanos ||
             (metered &&
               (!isDeepStrictEqual(previous.meters, meters) ||
@@ -1402,6 +1405,15 @@ export class WalletService {
         fail("HOLD_CLOSED");
       if (late && !metered) fail("HOLD_EXPIRED");
       const reserved = hold.status === "open" ? hold.amountMilli : 0n;
+      const charged =
+        metered && action === "commit"
+          ? await capCreditCharge(
+              tx,
+              hold.limitReservations,
+              measuredCharge,
+              hold.status === "open",
+            )
+          : measuredCharge;
       let paid = charged;
       let debt = 0n;
       if (action === "commit") {
@@ -1516,7 +1528,12 @@ export class WalletService {
               holdId,
             },
           });
-        if (late || charged > hold.amountMilli || debt > 0n)
+        if (
+          late ||
+          measuredCharge > hold.amountMilli ||
+          charged < measuredCharge ||
+          debt > 0n
+        )
           await tx.adminTask.upsert({
             where: { dedupeKey: `metering:${hold.id}` },
             update: {},
@@ -1529,6 +1546,7 @@ export class WalletService {
                 isLate: late,
                 reservedMilli: hold.amountMilli.toString(),
                 chargedMilli: charged.toString(),
+                measuredMilli: measuredCharge.toString(),
                 debtMilli: debt.toString(),
               },
             },

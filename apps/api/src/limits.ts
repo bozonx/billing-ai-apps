@@ -15,6 +15,7 @@ type Reservation = {
   meter: LimitRule["meter"];
   amount: string;
   max?: string;
+  strict?: boolean;
 };
 
 type Context = {
@@ -127,6 +128,7 @@ async function readLimits(
       ...policy,
       feature: undefined,
       resetWith: undefined,
+      strict: undefined,
       appliesTo: "all" as const,
       onExhausted: "block" as const,
       scopeKey: `policy:${policy.id}`,
@@ -208,6 +210,7 @@ export async function limitStatus(
       meter: entry.meter,
       window: entry.window,
       resetWith: entry.resetWith,
+      strict: entry.strict,
       feature: entry.feature,
       appliesTo: entry.appliesTo,
       onExhausted: entry.onExhausted,
@@ -288,6 +291,7 @@ export async function reserveLimits(
       meter: entry.meter,
       amount: value.toString(),
       max: entry.max.toString(),
+      ...(entry.strict ? { strict: true } : {}),
     });
   }
   return { reservations, fundingSource };
@@ -407,6 +411,37 @@ export async function extendLimits(
     }
   }
   return reservations;
+}
+
+export function hasStrictCreditLimit(value: Prisma.JsonValue) {
+  return (value as Reservation[]).some((reservation) => reservation.strict);
+}
+
+export async function capCreditCharge(
+  tx: Prisma.TransactionClient,
+  value: Prisma.JsonValue,
+  actual: bigint,
+  holdOpen: boolean,
+) {
+  let charged = actual;
+  for (const reservation of value as Reservation[]) {
+    if (!reservation.strict || reservation.max === undefined || charged <= 0n)
+      continue;
+    const key = {
+      scopeKey: reservation.scopeKey,
+      windowStart: new Date(reservation.windowStart),
+      meter: reservation.meter,
+    };
+    const row = await tx.limitUsageWindow.findUnique({
+      where: { scopeKey_windowStart_meter: key },
+    });
+    if (!row) return 0n;
+    const ownReserve = holdOpen ? BigInt(reservation.amount) : 0n;
+    const remaining =
+      BigInt(reservation.max) - row.consumed - row.reserved + ownReserve;
+    if (charged > remaining) charged = remaining > 0n ? remaining : 0n;
+  }
+  return charged;
 }
 
 export async function closeLimits(

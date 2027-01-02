@@ -432,6 +432,59 @@ test("gateway reserves, records provider usage durably and retries commit across
     expect(
       await db.usageEvent.findFirst({ where: { holdId: zero.hold.id } }),
     ).toMatchObject({ creditsChargedMilli: 0n, costNanos: 0n });
+    const strict = await db.limitOverride.create({
+      data: {
+        accountId: account.id,
+        productId: product.id,
+        createdBy: identity.id,
+        reason: "Strict metered credit cap",
+        rule: {
+          id: "strict",
+          scope: "account",
+          window: "day",
+          meter: "credits",
+          max: "10",
+          strict: true,
+        },
+      },
+    });
+    const capped = await wallets.reserveMetered(product.id, "strict", {
+      accountId: account.id,
+      featureId: feature.id,
+      modelId: route.id,
+      meters: { input_tokens: "1", output_tokens: "1" },
+    });
+    const cappedUsage = {
+      meters: { input_tokens: "10", output_tokens: "10" },
+      status: "ok" as const,
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        wallets.close(
+          product.id,
+          capped.hold.id,
+          "commit",
+          undefined,
+          cappedUsage,
+        ),
+      ).resolves.toMatchObject({ committedMilli: 10n });
+    }
+    expect(
+      await db.usageEvent.findFirst({ where: { holdId: capped.hold.id } }),
+    ).toMatchObject({
+      creditsChargedMilli: 10n,
+      costNanos: 30_000n,
+    });
+    expect(
+      (await wallets.limits(account.id, product.id)).limits.find(
+        (limit) => limit.id === "strict",
+      ),
+    ).toMatchObject({ used: 10n, remaining: 0n, reserved: 0n });
+    await db.limitOverride.update({
+      where: { id: strict.id },
+      data: { revokedAt: new Date() },
+    });
+
     const small = await wallets.reserveMetered(product.id, "debt", {
       accountId: account.id,
       featureId: feature.id,

@@ -740,7 +740,10 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
               messages,
               hasImages,
               temperature: input.temperature,
-              maxOutputTokens,
+              maxOutputTokens:
+                credentials.mode === "platform"
+                  ? (maxOutputTokens ?? DEFAULT_CHAT_MAX_OUTPUT_TOKENS)
+                  : maxOutputTokens,
               tools,
               toolChoice,
               providerOptions,
@@ -961,7 +964,11 @@ export class GatewayService implements OnModuleInit, OnModuleDestroy {
           ...(input.temperature !== undefined
             ? { temperature: input.temperature }
             : {}),
-          ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+          ...(hold
+            ? { maxOutputTokens: reserveOutputTokens }
+            : maxOutputTokens !== undefined
+              ? { maxOutputTokens }
+              : {}),
           ...(tools ? { tools } : {}),
           ...(toolChoice ? { toolChoice } : {}),
           ...(providerOptions ? { providerOptions } : {}),

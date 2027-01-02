@@ -1467,6 +1467,8 @@
       "deleteConfirm": "Are you sure you want to delete feature \"{key}\"? This action cannot be undone."
     },
     "planDetail": {
+      "limitStrict": "Hard charge cap",
+      "limitStrictHint": "Usage above the remaining quota is recorded separately and is not charged to the customer.",
       "limitMode": "Window schedule",
       "limitModes": {
         "legacy": "Calendar unit",

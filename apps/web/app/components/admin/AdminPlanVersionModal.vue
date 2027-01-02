@@ -13,6 +13,7 @@ interface LimitRuleRow {
   resetWith: string;
   appliesTo: "all" | "subscription";
   usePurchased: boolean;
+  strict: boolean;
   meter: "requests" | "credits" | "cost_nanos";
   max: string;
   feature: string;
@@ -309,6 +310,7 @@ function buildProductDraft(
           resetWith: rule.resetWith ?? "",
           appliesTo: rule.appliesTo ?? "all",
           usePurchased: rule.onExhausted === "use_purchased",
+          strict: rule.strict === true,
           meter,
           max: fromRawLimitMax(meter, rule.max),
           feature: rule.feature ? String(rule.feature) : ALL_FEATURES,
@@ -424,6 +426,7 @@ function addLimitRule(code: string) {
     resetWith: "",
     appliesTo: "all",
     usePurchased: false,
+    strict: false,
     meter: "requests",
     max: "100",
     feature: ALL_FEATURES,
@@ -522,6 +525,9 @@ async function onSubmit() {
               window,
               meter: rule.meter,
               max: rawMax,
+              ...(rule.meter === "credits" && rule.strict
+                ? { strict: true }
+                : {}),
               ...(featureKey ? { feature: featureKey } : {}),
               ...(rule.id.trim() ? { id: rule.id.trim() } : {}),
               ...(rule.mode === "session" && rule.resetWith.trim()
@@ -1080,6 +1086,12 @@ async function onSubmit() {
                         class="w-full"
                       />
                     </UFormField>
+                    <UCheckbox
+                      v-if="rule.meter === 'credits'"
+                      v-model="rule.strict"
+                      :label="t('admin.planDetail.limitStrict')"
+                      :description="t('admin.planDetail.limitStrictHint')"
+                    />
                     <UCheckbox
                       v-if="rule.appliesTo === 'subscription'"
                       v-model="rule.usePurchased"

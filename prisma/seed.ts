@@ -5,6 +5,7 @@ import { PrismaClient } from "../apps/api/src/generated/prisma/client.js";
 import {
   formatPrefixedApiKey,
   modelCapabilitiesSchema,
+  planLimitsSchema,
 } from "../packages/contracts/src/index.js";
 
 // Fixed IDs for the real TyCo product (see .env.example).
@@ -372,6 +373,8 @@ async function main() {
         "TyCo Dev Gateway Key",
       );
       const demoProductId = await seedDemoSandbox(seededRoutes);
+      if (process.argv.includes("--tyco-agent"))
+        await seedTycoAgentExample(tycoProductId);
       await grantOnce(
         tycoProductId,
         TYCO_CREDIT_RATE_ID,
@@ -388,6 +391,73 @@ async function main() {
   } finally {
     await db.$disconnect();
   }
+}
+
+async function seedTycoAgentExample(productId: string) {
+  const code = "tyco-agent-dev";
+  const plan = await db.plan.upsert({
+    where: { code },
+    create: {
+      code,
+      name: "Tyco Agent Dev",
+      kind: "base",
+      visibility: "unlisted",
+      productScope: ["tyco"],
+    },
+    update: {},
+  });
+  const rule = {
+    scope: "account",
+    meter: "credits",
+    appliesTo: "subscription",
+    onExhausted: "use_purchased",
+    strict: true,
+  } as const;
+  const version = await db.planVersion.upsert({
+    where: { planId_version: { planId: plan.id, version: 1 } },
+    create: {
+      planId: plan.id,
+      version: 1,
+      effectiveFrom: EFFECTIVE_FROM,
+      publishedAt: EFFECTIVE_FROM,
+      creditGrantInterval: "month",
+      creditGrants: { tyco: 1_200_000 },
+      entitlements: {
+        tyco: {
+          "ai.enabled": true,
+          "ai.model_tier": "top",
+          "stt.live": true,
+          "byok.allowed": true,
+        },
+      },
+      limits: planLimitsSchema.parse({
+        tyco: [
+          { ...rule, id: "weekly", window: "week", max: "300000" },
+          {
+            ...rule,
+            id: "session",
+            window: { type: "session", interval: "hour", count: 5 },
+            resetWith: "weekly",
+            max: "100000",
+          },
+        ],
+      }),
+    },
+    update: {},
+  });
+  const idempotencyKey = "seed:tyco:dev-account:agent-plan";
+  await db.planGrant.upsert({
+    where: { productId_idempotencyKey: { productId, idempotencyKey } },
+    create: {
+      accountId: DEV_ACCOUNT_ID,
+      productId,
+      planVersionId: version.id,
+      source: "manual",
+      startsAt: new Date(),
+      idempotencyKey,
+    },
+    update: {},
+  });
 }
 
 async function seedModelRoutes() {

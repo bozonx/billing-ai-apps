@@ -15,6 +15,7 @@ export interface LimitRule {
   window: LimitWindow;
   id?: string;
   resetWith?: string;
+  strict?: boolean;
   appliesTo?: "all" | "subscription";
   onExhausted?: "block" | "use_purchased";
   period?: { start: Date; end?: Date };
