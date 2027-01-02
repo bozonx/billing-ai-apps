@@ -29,7 +29,7 @@ export function useCatalogLifecycle() {
     );
     if (!ok) {
       toast.add({ title: t(admin.error), color: "error" });
-      return;
+      return false;
     }
     toast.add({
       title: t("admin.lifecycle.stateSaved"),
@@ -44,6 +44,7 @@ export function useCatalogLifecycle() {
             ]
           : [],
     });
+    return true;
   }
 
   return { apply };

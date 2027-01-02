@@ -459,38 +459,6 @@ const viewVersion = ref<Record<string, any> | null>(null);
 const isRevokeConfirmOpen = ref(false);
 const revokeTargetVersion = ref<Record<string, any> | null>(null);
 
-const activeVersionMenuItems = computed(() => {
-  const ver = activeVersion.value;
-  if (!ver) return [];
-  const items: Array<Array<Record<string, any>>> = [
-    [
-      {
-        label: t("admin.routes.cloneVersion"),
-        icon: "i-lucide-copy-plus",
-        onSelect: () => openCloneVersionModal(ver),
-      },
-      ...(!ver.effectiveTo
-        ? [
-            {
-              label: t("admin.planDetail.endVersion"),
-              icon: "i-lucide-calendar-x",
-              onSelect: () => openEndVersionModal(ver),
-            },
-          ]
-        : []),
-    ],
-    [
-      {
-        label: t("admin.planDetail.revokeVersion"),
-        icon: "i-lucide-ban",
-        color: "error",
-        onSelect: () => openRevokeConfirm(ver),
-      },
-    ],
-  ];
-  return items;
-});
-
 function openViewVersionModal(pv: Record<string, any>) {
   viewVersion.value = pv;
   isViewVersionOpen.value = true;
@@ -807,20 +775,26 @@ async function onSaveOffer() {
 
 function offerMenuItems(offer: Record<string, any>): DropdownMenuItem[] {
   const items: DropdownMenuItem[] = [
-    {
-      label: offer.isActive
-        ? t("admin.planDetail.offerPauseTooltip")
-        : t("admin.planDetail.offerResumeTooltip"),
-      icon: offer.isActive ? "i-lucide-pause" : "i-lucide-play",
-      onSelect: () =>
-        lifecycle.apply(
-          offer.id,
-          "updateOffer",
-          "isActive",
-          offer.isActive,
-          !offer.isActive,
-        ),
-    },
+    offer.isActive
+      ? {
+          label: t("admin.planDetail.offerPause"),
+          icon: "i-lucide-pause",
+          onSelect: () => {
+            pendingPauseOfferId.value = String(offer.id);
+          },
+        }
+      : {
+          label: t("admin.planDetail.offerResumeTooltip"),
+          icon: "i-lucide-play",
+          onSelect: () =>
+            void lifecycle.apply(
+              offer.id,
+              "updateOffer",
+              "isActive",
+              false,
+              true,
+            ),
+        },
   ];
   if (isOfferDraft(offer)) {
     items.push({
@@ -831,6 +805,23 @@ function offerMenuItems(offer: Record<string, any>): DropdownMenuItem[] {
     });
   }
   return items;
+}
+
+const pendingPauseOfferId = ref<string | null>(null);
+const isPauseOfferConfirmOpen = computed({
+  get: () => pendingPauseOfferId.value !== null,
+  set: (open) => {
+    if (!open) pendingPauseOfferId.value = null;
+  },
+});
+
+async function confirmPauseOffer() {
+  const id = pendingPauseOfferId.value;
+  if (!id || admin.busy) return;
+  const ok = await lifecycle.apply(id, "updateOffer", "isActive", true, false);
+  if (ok && pendingPauseOfferId.value === id) {
+    pendingPauseOfferId.value = null;
+  }
 }
 
 const pendingDeleteOffer = ref<{ id: string; code: string } | null>(null);
@@ -863,13 +854,24 @@ async function confirmDeleteOffer() {
 }
 
 function versionMenuItems(pv: Record<string, any>): DropdownMenuItem[] {
+  const items: DropdownMenuItem[] = [];
   if (!pv.publishedAt) {
-    return [
-      {
-        label: t("admin.planDetail.viewVersion"),
-        icon: "i-lucide-eye",
-        onSelect: () => openViewVersionModal(pv),
-      },
+    items.push({
+      label: t("admin.planDetail.viewVersion"),
+      icon: "i-lucide-eye",
+      onSelect: () => openViewVersionModal(pv),
+    });
+  }
+  if (!admin.can("catalog:write")) return items;
+
+  items.push({
+    label: t("admin.routes.cloneVersion"),
+    icon: "i-lucide-copy-plus",
+    onSelect: () => openCloneVersionModal(pv),
+  });
+  const status = getVersionStatus(pv);
+  if (status === "draft") {
+    items.push(
       {
         label: t("admin.routes.publishNow"),
         icon: "i-lucide-check-circle",
@@ -886,17 +888,8 @@ function versionMenuItems(pv: Record<string, any>): DropdownMenuItem[] {
         color: "error",
         onSelect: () => openDeleteVersionConfirm(pv),
       },
-    ];
+    );
   }
-
-  const items: DropdownMenuItem[] = [
-    {
-      label: t("admin.routes.cloneVersion"),
-      icon: "i-lucide-copy-plus",
-      onSelect: () => openCloneVersionModal(pv),
-    },
-  ];
-  const status = getVersionStatus(pv);
   if (status === "active" || status === "scheduled") {
     if (!pv.effectiveTo) {
       items.push({
@@ -1146,12 +1139,12 @@ async function confirmDelete() {
         >
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h1 class="text-xl font-bold tracking-tight">
-                {{ plan.name }}
-              </h1>
-              <UBadge color="neutral" variant="outline" size="sm">
-                {{ plan.code }}
-              </UBadge>
+              <div class="flex min-w-0 items-center gap-1">
+                <h1 class="text-xl font-bold tracking-tight">
+                  {{ plan.name }}
+                </h1>
+                <AppCopyValue :value="plan.name" icon-only />
+              </div>
               <UBadge
                 :color="getPlanKindColor(plan.kind)"
                 variant="subtle"
@@ -1180,28 +1173,30 @@ async function confirmDelete() {
                 {{ t(localeKeyFor(visibility, plan.visibility)) }}
               </UBadge>
             </div>
-            <div
-              class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted pt-1.5"
-            >
-              <div class="flex items-center gap-1 font-mono">
-                <span>ID:</span>
+            <div class="space-y-1 pt-1.5 text-xs text-muted">
+              <div class="flex items-center gap-1">
+                <span>{{ t("admin.fields.code") }}:</span>
+                <AppCopyValue :value="plan.code" />
+              </div>
+              <div class="flex items-center gap-1">
+                <span>{{ t("admin.planDetail.planId") }}:</span>
                 <AppCopyValue :value="plan.id" />
               </div>
-              <template v-if="!isBundleMode && singlePlanProduct">
-                <span class="text-default/30">·</span>
-                <div class="inline-flex items-center gap-1">
-                  <span>{{ t("admin.planDetail.product") }}:</span>
-                  <NuxtLink
-                    :to="`/admin/products/${singlePlanProduct.id}`"
-                    class="inline-flex items-center gap-1 text-primary hover:underline font-medium"
-                  >
-                    <span>{{ singlePlanProduct.name }}</span>
-                    <span class="text-muted font-mono">
-                      ({{ singlePlanProduct.code }})
-                    </span>
-                  </NuxtLink>
-                </div>
-              </template>
+              <div
+                v-if="!isBundleMode && singlePlanProduct"
+                class="flex items-center gap-1"
+              >
+                <span>{{ t("admin.planDetail.product") }}:</span>
+                <NuxtLink
+                  :to="`/admin/products/${singlePlanProduct.id}`"
+                  class="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                >
+                  <span>{{ singlePlanProduct.name }}</span>
+                  <span class="text-muted font-mono">
+                    ({{ singlePlanProduct.code }})
+                  </span>
+                </NuxtLink>
+              </div>
             </div>
           </div>
 
@@ -1372,8 +1367,8 @@ async function confirmDelete() {
                 {{ t("admin.planDetail.viewVersion") }}
               </UButton>
               <UDropdownMenu
-                v-if="activeVersion"
-                :items="activeVersionMenuItems"
+                v-if="activeVersion && admin.can('catalog:write')"
+                :items="versionMenuItems(activeVersion)"
                 :content="{ align: 'end' }"
               >
                 <UButton
@@ -1382,6 +1377,11 @@ async function confirmDelete() {
                   size="xs"
                   icon="i-lucide-ellipsis-vertical"
                   :aria-label="t('admin.actionsColumn')"
+                  :disabled="
+                    admin.busy ||
+                    isPublishingId !== null ||
+                    isRevokingId !== null
+                  "
                 />
               </UDropdownMenu>
               <UButton
@@ -1660,33 +1660,37 @@ async function confirmDelete() {
       <!-- Section: Version History (collapsed by default) -->
       <UCard :ui="{ body: isHistoryExpanded ? 'p-0' : 'hidden' }">
         <template #header>
-          <button
-            type="button"
-            class="w-full flex items-center justify-between gap-4 text-left cursor-pointer"
-            @click="isHistoryExpanded = !isHistoryExpanded"
-          >
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <h2 class="font-semibold text-base">
-                  {{ t("admin.planDetail.versionHistory") }}
-                </h2>
-                <UBadge color="neutral" variant="subtle" size="xs">
-                  {{ planVersions.length }}
-                </UBadge>
+          <div class="relative flex items-center justify-between gap-4">
+            <div class="flex min-w-0 items-center gap-2">
+              <h2 class="font-semibold text-base">
+                {{ t("admin.planDetail.versionHistory") }}
+              </h2>
+              <div class="relative z-10 flex">
+                <CommonInfoTooltip
+                  :text="t('admin.planDetail.versionHistoryDesc')"
+                />
               </div>
-              <p class="text-xs text-muted">
-                {{ t("admin.planDetail.versionHistoryDesc") }}
-              </p>
+              <UBadge color="neutral" variant="subtle" size="xs">
+                {{ planVersions.length }}
+              </UBadge>
             </div>
-            <UIcon
-              :name="
-                isHistoryExpanded
-                  ? 'i-lucide-chevron-up'
-                  : 'i-lucide-chevron-down'
-              "
-              class="size-5 text-muted shrink-0"
-            />
-          </button>
+            <button
+              type="button"
+              class="flex shrink-0 cursor-pointer text-muted after:absolute after:inset-0"
+              :aria-label="t('admin.planDetail.versionHistory')"
+              :aria-expanded="isHistoryExpanded"
+              @click="isHistoryExpanded = !isHistoryExpanded"
+            >
+              <UIcon
+                :name="
+                  isHistoryExpanded
+                    ? 'i-lucide-chevron-up'
+                    : 'i-lucide-chevron-down'
+                "
+                class="size-5"
+              />
+            </button>
+          </div>
         </template>
 
         <div class="overflow-x-auto">
@@ -1884,13 +1888,14 @@ async function confirmDelete() {
                 <h2 class="font-semibold text-base">
                   {{ t("admin.planDetail.offers") }}
                 </h2>
+                <CommonInfoTooltip
+                  :text="t('admin.planDetail.offersDesc')"
+                  wide
+                />
                 <UBadge color="neutral" variant="subtle" size="xs">
                   {{ planOffers.length }}
                 </UBadge>
               </div>
-              <p class="text-xs text-muted">
-                {{ t("admin.planDetail.offersDesc") }}
-              </p>
             </div>
             <UButton
               color="primary"
@@ -2042,9 +2047,17 @@ async function confirmDelete() {
         <form class="space-y-4" @submit.prevent="onSaveOffer">
           <UFormField
             :label="t('admin.planDetail.offerPlanVersion')"
-            :description="t('admin.planDetail.offerPlanVersionHint')"
             :required="!editingOfferId"
           >
+            <template #label="{ label }">
+              <span class="inline-flex items-center gap-1.5">
+                <span>{{ label }}</span>
+                <CommonInfoTooltip
+                  :text="t('admin.planDetail.offerPlanVersionHint')"
+                  wide
+                />
+              </span>
+            </template>
             <USelect
               v-model="offerForm.planVersionId"
               :items="offerVersionOptions"
@@ -2131,8 +2144,13 @@ async function confirmDelete() {
             <UFormField
               v-if="offerForm.source !== 'manual'"
               :label="t('admin.planDetail.offerExternalId')"
-              :description="offerExternalIdMeta.hint"
             >
+              <template #label="{ label }">
+                <span class="inline-flex items-center gap-1.5">
+                  <span>{{ label }}</span>
+                  <CommonInfoTooltip :text="offerExternalIdMeta.hint" wide />
+                </span>
+              </template>
               <UInput
                 v-model="offerForm.externalPriceId"
                 :placeholder="offerExternalIdMeta.placeholder"
@@ -2400,50 +2418,22 @@ async function confirmDelete() {
         </div>
 
         <template #footer>
-          <div class="flex items-center justify-between gap-2 w-full">
-            <div>
-              <UButton
-                v-if="viewVersion?.publishedAt && !viewVersion.revokedAt"
-                color="error"
-                variant="ghost"
-                icon="i-lucide-ban"
-                @click="
-                  isViewVersionOpen = false;
-                  openRevokeConfirm(viewVersion);
-                "
-              >
-                {{ t("admin.planDetail.revokeVersion") }}
-              </UButton>
-            </div>
-            <div class="flex items-center gap-2">
-              <UButton
-                v-if="viewVersion && !viewVersion.publishedAt"
-                color="neutral"
-                variant="outline"
-                icon="i-lucide-pencil"
-                @click="
-                  isViewVersionOpen = false;
-                  openEditVersionModal(viewVersion);
-                "
-              >
-                {{ t("common.edit") }}
-              </UButton>
-              <UButton
-                v-if="viewVersion?.publishedAt"
-                color="neutral"
-                variant="outline"
-                icon="i-lucide-copy-plus"
-                @click="
-                  isViewVersionOpen = false;
-                  openCloneVersionModal(viewVersion);
-                "
-              >
-                {{ t("admin.routes.cloneVersion") }}
-              </UButton>
-              <UButton color="primary" @click="isViewVersionOpen = false">
-                {{ t("common.close") }}
-              </UButton>
-            </div>
+          <div class="flex w-full items-center justify-end gap-2">
+            <UButton
+              v-if="viewVersion && !viewVersion.publishedAt"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-pencil"
+              @click="
+                isViewVersionOpen = false;
+                openEditVersionModal(viewVersion);
+              "
+            >
+              {{ t("common.edit") }}
+            </UButton>
+            <UButton color="primary" @click="isViewVersionOpen = false">
+              {{ t("common.close") }}
+            </UButton>
           </div>
         </template>
       </AppModal>
@@ -2604,28 +2594,6 @@ async function confirmDelete() {
         }"
       />
 
-      <UCard class="ring-error/40">
-        <template #header>
-          <h2 class="font-semibold text-error">
-            {{ t("admin.planDetail.dangerZone") }}
-          </h2>
-        </template>
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <p class="text-sm text-muted">
-            {{ t("admin.planDetail.deleteHint") }}
-          </p>
-          <UButton
-            color="error"
-            variant="soft"
-            size="sm"
-            icon="i-lucide-trash-2"
-            @click="isDeleteConfirmOpen = true"
-          >
-            {{ t("common.delete") }}
-          </UButton>
-        </div>
-      </UCard>
-
       <!-- Delete Confirmation Modal -->
       <AppConfirmModal
         v-model:open="isDeleteConfirmOpen"
@@ -2635,6 +2603,15 @@ async function confirmDelete() {
         color="error"
         :loading="isDeleting"
         @confirm="confirmDelete"
+      />
+
+      <AppConfirmModal
+        v-model:open="isPauseOfferConfirmOpen"
+        :title="t('admin.planDetail.offerPause')"
+        :description="t('admin.planDetail.offerPauseConfirm')"
+        :confirm-text="t('admin.planDetail.offerPause')"
+        :loading="admin.busy"
+        @confirm="confirmPauseOffer"
       />
 
       <!-- Delete Offer Confirmation Modal -->

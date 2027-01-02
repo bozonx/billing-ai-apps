@@ -1398,7 +1398,8 @@ async function confirmDelete() {
 
                 <UButton
                   v-if="
-                    (section !== 'features' || isInactive(row)) &&
+                    ((section !== 'features' && section !== 'plans') ||
+                      isInactive(row)) &&
                     getDetailLink(row) &&
                     canWriteSection &&
                     lifecycleAction
