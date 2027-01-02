@@ -102,23 +102,53 @@ const toast = useToast();
 const hasStatusTabs = computed(() =>
   ["features", "keys", "webhookEndpoints"].includes(props.section),
 );
+const sourceRows = computed(
+  () => props.rows ?? ((admin.catalog[props.section] ?? []) as Row[]),
+);
+const rowsByStatus = computed(() => {
+  const active: Row[] = [];
+  const inactive: Row[] = [];
+  for (const row of sourceRows.value) {
+    if ((row as Record<string, unknown>).status === "active") {
+      active.push(row);
+    } else {
+      inactive.push(row);
+    }
+  }
+  return { active, inactive };
+});
 const lifecycleFilter = ref(hasStatusTabs.value ? "active" : "all");
-const statusTabs = computed(() => [
-  {
-    value: "active",
-    label:
-      props.section === "features"
+const statusTabs = computed(() => {
+  const isFeatures = props.section === "features";
+  return [
+    {
+      value: "active",
+      label: isFeatures
         ? t("admin.lifecycle.activeEntries")
         : t("admin.lifecycle.activeIntegrations"),
-  },
-  {
-    value: "inactive",
-    label:
-      props.section === "features"
+      badge: isFeatures
+        ? ({
+            label: rowsByStatus.value.active.length,
+            variant: "subtle",
+            size: "xs",
+          } as const)
+        : undefined,
+    },
+    {
+      value: "inactive",
+      label: isFeatures
         ? t("admin.lifecycle.inactiveEntries")
         : t("admin.lifecycle.disabledIntegrations"),
-  },
-]);
+      badge: isFeatures
+        ? ({
+            label: rowsByStatus.value.inactive.length,
+            variant: "subtle",
+            size: "xs",
+          } as const)
+        : undefined,
+    },
+  ];
+});
 const lifecycleOptions = computed(() => [
   { value: "all", label: t("admin.lifecycle.allStates") },
   { value: "active", label: t("admin.lifecycle.activeEntries") },
@@ -190,14 +220,12 @@ function changeLifecycle(row: unknown) {
 }
 
 const effectiveRows = computed(() => {
-  const rows = props.rows ?? ((admin.catalog[props.section] ?? []) as Row[]);
   if (hasStatusTabs.value) {
-    return rows.filter(
-      (row) =>
-        ((row as Record<string, unknown>).status === "active") ===
-        (lifecycleFilter.value === "active"),
-    );
+    return lifecycleFilter.value === "active"
+      ? rowsByStatus.value.active
+      : rowsByStatus.value.inactive;
   }
+  const rows = sourceRows.value;
   if (!lifecycleAction.value || lifecycleFilter.value === "all") return rows;
   return rows.filter(
     (row) => isInactive(row) === (lifecycleFilter.value === "inactive"),

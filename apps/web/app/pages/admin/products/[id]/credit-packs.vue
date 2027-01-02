@@ -44,8 +44,23 @@ const visibilityOptions = computed<Array<{ label: string; value: Visibility }>>(
 );
 
 const visibilityFilter = ref<Visibility>("public");
-const visiblePacks = computed(() =>
-  packs.value.filter((pack) => pack.visibility === visibilityFilter.value),
+const packsByVisibility = computed(() => ({
+  public: packs.value.filter((pack) => pack.visibility === "public"),
+  unlisted: packs.value.filter((pack) => pack.visibility === "unlisted"),
+  archived: packs.value.filter((pack) => pack.visibility === "archived"),
+}));
+const visibilityTabs = computed(() =>
+  visibilityOptions.value.map((option) => ({
+    ...option,
+    badge: {
+      label: packsByVisibility.value[option.value].length,
+      variant: "subtle",
+      size: "xs",
+    } as const,
+  })),
+);
+const visiblePacks = computed(
+  () => packsByVisibility.value[visibilityFilter.value],
 );
 
 const displayLocaleItems = [
@@ -347,7 +362,7 @@ async function confirmDelete() {
     <template v-if="product">
       <UTabs
         v-model="visibilityFilter"
-        :items="visibilityOptions"
+        :items="visibilityTabs"
         :content="false"
         :aria-label="t('admin.fields.visibility')"
         class="w-fit max-w-full"
