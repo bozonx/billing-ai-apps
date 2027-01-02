@@ -337,12 +337,7 @@ async function confirmDelete() {
             />
           </UFormField>
           <UFormField :label="t('settings.byok.apiKey')" required>
-            <UInput
-              v-model="form.apiKey"
-              type="password"
-              autocomplete="off"
-              class="w-full"
-            />
+            <AppSecretInput v-model="form.apiKey" class="w-full" />
           </UFormField>
           <UCheckbox
             v-model="form.validate"

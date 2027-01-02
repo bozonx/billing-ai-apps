@@ -287,6 +287,12 @@ async function confirmDelete() {
           <UBadge color="info" variant="subtle" size="sm">
             {{ formatEnum(feature.pricing) }}
           </UBadge>
+          <CommonInfoTooltip v-if="feature.pricing === 'metered'" wide>
+            <p class="mb-1 font-medium">
+              {{ t("admin.featureDetail.meteredPricesHintTitle") }}
+            </p>
+            <p>{{ t("admin.featureDetail.meteredPricesHint") }}</p>
+          </CommonInfoTooltip>
         </AppSettingRow>
         <USeparator />
         <AppSettingRow :title="t('admin.fields.defaultHoldTtlSec')">
@@ -331,15 +337,6 @@ async function confirmDelete() {
 
       <!-- Feature Prices -->
       <div class="space-y-4">
-        <UAlert
-          v-if="feature.pricing === 'metered'"
-          color="info"
-          variant="subtle"
-          icon="i-lucide-info"
-          :title="t('admin.featureDetail.meteredPricesHintTitle')"
-          :description="t('admin.featureDetail.meteredPricesHint')"
-        />
-
         <AdminDataTable
           v-if="feature.pricing === 'fixed' || featurePrices.length > 0"
           section="prices"

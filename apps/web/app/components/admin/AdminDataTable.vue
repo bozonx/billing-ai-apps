@@ -99,7 +99,26 @@ function formatEnum(value: unknown): string {
 
 const lifecycle = useCatalogLifecycle();
 const toast = useToast();
-const lifecycleFilter = ref("all");
+const hasStatusTabs = computed(() =>
+  ["features", "keys", "webhookEndpoints"].includes(props.section),
+);
+const lifecycleFilter = ref(hasStatusTabs.value ? "active" : "all");
+const statusTabs = computed(() => [
+  {
+    value: "active",
+    label:
+      props.section === "features"
+        ? t("admin.lifecycle.activeEntries")
+        : t("admin.lifecycle.activeIntegrations"),
+  },
+  {
+    value: "inactive",
+    label:
+      props.section === "features"
+        ? t("admin.lifecycle.inactiveEntries")
+        : t("admin.lifecycle.disabledIntegrations"),
+  },
+]);
 const lifecycleOptions = computed(() => [
   { value: "all", label: t("admin.lifecycle.allStates") },
   { value: "active", label: t("admin.lifecycle.activeEntries") },
@@ -172,6 +191,13 @@ function changeLifecycle(row: unknown) {
 
 const effectiveRows = computed(() => {
   const rows = props.rows ?? ((admin.catalog[props.section] ?? []) as Row[]);
+  if (hasStatusTabs.value) {
+    return rows.filter(
+      (row) =>
+        ((row as Record<string, unknown>).status === "active") ===
+        (lifecycleFilter.value === "active"),
+    );
+  }
   if (!lifecycleAction.value || lifecycleFilter.value === "all") return rows;
   return rows.filter(
     (row) => isInactive(row) === (lifecycleFilter.value === "inactive"),
@@ -583,7 +609,11 @@ function rowMenuItems(row: Row): DropdownMenuItem[] {
         onSelect: () => changeLifecycle(row),
       });
     }
-    if (publishTarget.value && !record.publishedAt) {
+    if (
+      props.section !== "rates" &&
+      publishTarget.value &&
+      !record.publishedAt
+    ) {
       items.push({
         label: t("admin.lifecycle.publish"),
         icon: "i-lucide-rocket",
@@ -685,9 +715,17 @@ async function confirmDelete() {
             {{ effectiveRows.length }}
           </UBadge>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <UTabs
+            v-if="hasStatusTabs"
+            v-model="lifecycleFilter"
+            :items="statusTabs"
+            :content="false"
+            :aria-label="t('admin.fields.status')"
+            size="xs"
+          />
           <USelect
-            v-if="lifecycleAction"
+            v-else-if="lifecycleAction"
             v-model="lifecycleFilter"
             :items="lifecycleOptions"
             :aria-label="t('admin.lifecycle.allStates')"
@@ -1204,6 +1242,17 @@ async function confirmDelete() {
                 <slot name="row-actions" :row="row" />
 
                 <template v-if="canWriteSection">
+                  <UButton
+                    v-if="section === 'rates' && !isImmutablePublishedRow(row)"
+                    color="neutral"
+                    variant="soft"
+                    size="xs"
+                    icon="i-lucide-rocket"
+                    :disabled="admin.busy"
+                    @click="openPublishModal(row)"
+                  >
+                    {{ t("admin.lifecycle.publish") }}
+                  </UButton>
                   <!-- Resolve / Dismiss AdminTask -->
                   <UButton
                     v-if="section === 'tasks' && (row as any).status === 'open'"
@@ -1238,7 +1287,10 @@ async function confirmDelete() {
 
                 <UButton
                   v-if="
-                    getDetailLink(row) && canWriteSection && lifecycleAction
+                    (section !== 'features' || isInactive(row)) &&
+                    getDetailLink(row) &&
+                    canWriteSection &&
+                    lifecycleAction
                   "
                   size="xs"
                   color="neutral"
@@ -1255,6 +1307,7 @@ async function confirmDelete() {
                   size="xs"
                   icon="i-lucide-pencil"
                   :title="t('common.edit')"
+                  :aria-label="t('common.edit')"
                   @click="openEditModal(row)"
                 />
 

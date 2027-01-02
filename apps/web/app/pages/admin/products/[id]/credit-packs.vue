@@ -22,7 +22,6 @@ interface CreditPackRow {
 
 const { t, locale } = useI18n();
 const admin = useAdminStore();
-const lifecycle = useCatalogLifecycle();
 const { product, productCreditPacks } = useAdminProduct();
 
 useHead({
@@ -42,6 +41,11 @@ const visibilityOptions = computed<Array<{ label: string; value: Visibility }>>(
     { label: t("admin.enums.visibility.unlisted"), value: "unlisted" },
     { label: t("admin.enums.visibility.archived"), value: "archived" },
   ],
+);
+
+const visibilityFilter = ref<Visibility>("public");
+const visiblePacks = computed(() =>
+  packs.value.filter((pack) => pack.visibility === visibilityFilter.value),
 );
 
 const displayLocaleItems = [
@@ -156,6 +160,7 @@ function openEditModal(pack: CreditPackRow) {
   const creditsNum = Number(pack.creditsMilli ?? 0) / 1000;
   formCredits.value = Number.isFinite(creditsNum) ? String(creditsNum) : "0";
   formValidityDays.value = Number(pack.validityDays ?? 365);
+  formVisibility.value = pack.visibility;
 
   const titleMap = readLocalizedField(pack.display, "title");
   const descMap = readLocalizedField(pack.display, "description");
@@ -246,15 +251,21 @@ async function submitForm() {
   try {
     let ok = false;
     if (editingPack.value) {
+      const visibilityChanged =
+        formVisibility.value !== editingPack.value.visibility;
       ok = await admin.updateEntity(
         "creditPack",
         editingPack.value.id,
-        ["creditsMilli", "validityDays", "display"],
+        ["creditsMilli", "validityDays", "display", "visibility"],
         {
           creditsMilli,
           validityDays,
           display,
+          visibility: visibilityChanged ? formVisibility.value : undefined,
         },
+        visibilityChanged
+          ? { expectedLifecycleValue: editingPack.value.visibility }
+          : undefined,
       );
     } else {
       ok = await admin.executeAction(
@@ -298,26 +309,14 @@ function openDeleteModal(pack: CreditPackRow) {
 }
 
 function packMenuItems(pack: CreditPackRow): DropdownMenuItem[] {
-  const items: DropdownMenuItem[] = visibilityOptions.value
-    .filter(({ value }) => value !== pack.visibility)
-    .map(({ value, label }) => ({
-      label,
-      onSelect: () =>
-        lifecycle.apply(
-          pack.id,
-          "updateCreditPack",
-          "visibility",
-          pack.visibility,
-          value,
-        ),
-    }));
-  items.push({
-    label: t("common.delete"),
-    icon: "i-lucide-trash-2",
-    color: "error",
-    onSelect: () => openDeleteModal(pack),
-  });
-  return items;
+  return [
+    {
+      label: t("common.delete"),
+      icon: "i-lucide-trash-2",
+      color: "error",
+      onSelect: () => openDeleteModal(pack),
+    },
+  ];
 }
 
 async function confirmDelete() {
@@ -346,6 +345,15 @@ async function confirmDelete() {
     </AppPageHeader>
 
     <template v-if="product">
+      <UTabs
+        v-model="visibilityFilter"
+        :items="visibilityOptions"
+        :content="false"
+        :aria-label="t('admin.fields.visibility')"
+        class="w-fit max-w-full"
+        size="sm"
+      />
+
       <div
         v-if="packs.length === 0"
         class="rounded-xl border border-default bg-elevated/30 px-6 py-12 text-center"
@@ -395,8 +403,13 @@ async function confirmDelete() {
             </tr>
           </thead>
           <tbody class="divide-y divide-default">
+            <tr v-if="visiblePacks.length === 0">
+              <td colspan="6" class="px-4 py-8 text-center text-sm text-muted">
+                {{ t("common.noData") }}
+              </td>
+            </tr>
             <tr
-              v-for="pack in packs"
+              v-for="pack in visiblePacks"
               :key="pack.id"
               class="transition-colors hover:bg-elevated/40"
             >
@@ -541,7 +554,7 @@ async function confirmDelete() {
             </UFormField>
           </div>
 
-          <UFormField v-if="!editingPack" :label="t('admin.fields.visibility')">
+          <UFormField :label="t('admin.fields.visibility')">
             <UFieldGroup
               role="group"
               :aria-label="t('admin.fields.visibility')"

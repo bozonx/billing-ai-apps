@@ -413,12 +413,7 @@ async function confirmDelete() {
             "
             :required="!editingRow"
           >
-            <UInput
-              v-model="form.apiKey"
-              type="password"
-              autocomplete="off"
-              class="w-full"
-            />
+            <AppSecretInput v-model="form.apiKey" class="w-full" />
             <code
               v-if="formKeyHint"
               class="mt-2 inline-block rounded bg-muted/50 px-1.5 py-0.5 text-xs text-muted"
