@@ -103,9 +103,7 @@ const isEntitlementSection = computed(
   () => props.section === "entitlementKeys",
 );
 const hasStatusTabs = computed(() =>
-  ["features", "keys", "webhookEndpoints", "entitlementKeys"].includes(
-    props.section,
-  ),
+  ["features", "webhookEndpoints", "entitlementKeys"].includes(props.section),
 );
 const archiveRow = shallowRef<Row>();
 const isArchiveConfirmOpen = ref(false);
@@ -146,6 +144,7 @@ const rowsByStatus = computed(() => {
 const lifecycleFilter = ref(hasStatusTabs.value ? "active" : "all");
 const statusTabs = computed(() => {
   const isFeatures = props.section === "features";
+  const showCounts = isFeatures || isEntitlementSection.value;
   return [
     {
       value: "active",
@@ -153,7 +152,7 @@ const statusTabs = computed(() => {
         isFeatures || isEntitlementSection.value
           ? t("admin.lifecycle.activeEntries")
           : t("admin.lifecycle.activeIntegrations"),
-      badge: isFeatures
+      badge: showCounts
         ? ({
             label: rowsByStatus.value.active.length,
             variant: "subtle",
@@ -168,7 +167,7 @@ const statusTabs = computed(() => {
         : isFeatures
           ? t("admin.lifecycle.inactiveEntries")
           : t("admin.lifecycle.disabledIntegrations"),
-      badge: isFeatures
+      badge: showCounts
         ? ({
             label: rowsByStatus.value.inactive.length,
             variant: "subtle",

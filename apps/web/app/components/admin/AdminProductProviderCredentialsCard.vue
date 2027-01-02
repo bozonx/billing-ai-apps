@@ -23,13 +23,26 @@ const credentialsUrl = computed(
   () => `/api/v1/admin/products/${props.productId}/provider-credentials`,
 );
 const statusFilter = ref<ProviderCredentialStatus>("active");
-const statusTabs = computed(() => [
-  { value: "active", label: t("admin.lifecycle.activeIntegrations") },
-  { value: "disabled", label: t("admin.lifecycle.disabledIntegrations") },
-]);
-const visibleRows = computed(() =>
-  props.rows.filter((row) => row.status === statusFilter.value),
+const rowsByStatus = computed(() => ({
+  active: props.rows.filter((row) => row.status === "active"),
+  disabled: props.rows.filter((row) => row.status === "disabled"),
+}));
+const statusTabs = computed(() =>
+  (
+    [
+      { value: "active", label: t("admin.lifecycle.activeIntegrations") },
+      { value: "disabled", label: t("admin.lifecycle.disabledIntegrations") },
+    ] as const
+  ).map((tab) => ({
+    ...tab,
+    badge: {
+      label: rowsByStatus.value[tab.value].length,
+      variant: "subtle",
+      size: "xs",
+    } as const,
+  })),
 );
+const visibleRows = computed(() => rowsByStatus.value[statusFilter.value]);
 
 const isModalOpen = ref(false);
 const editingRow = ref<ProductCredentialRow | null>(null);
