@@ -103,7 +103,15 @@ const isEntitlementSection = computed(
   () => props.section === "entitlementKeys",
 );
 const hasStatusTabs = computed(() =>
-  ["features", "webhookEndpoints", "entitlementKeys"].includes(props.section),
+  [
+    "features",
+    "webhookEndpoints",
+    "entitlementKeys",
+    "quotaKeys",
+    "limitPolicies",
+    "plans",
+    "products",
+  ].includes(props.section),
 );
 const archiveRow = shallowRef<Row>();
 const isArchiveConfirmOpen = ref(false);
@@ -130,9 +138,9 @@ const rowsByStatus = computed(() => {
   const inactive: Row[] = [];
   for (const row of sourceRows.value) {
     if (
-      isEntitlementSection.value
-        ? !isInactive(row)
-        : (row as Record<string, unknown>).status === "active"
+      props.section === "webhookEndpoints" || props.section === "features"
+        ? (row as Record<string, unknown>).status === "active"
+        : !isInactive(row)
     ) {
       active.push(row);
     } else {
@@ -143,15 +151,13 @@ const rowsByStatus = computed(() => {
 });
 const lifecycleFilter = ref(hasStatusTabs.value ? "active" : "all");
 const statusTabs = computed(() => {
-  const isFeatures = props.section === "features";
-  const showCounts = isFeatures || isEntitlementSection.value;
+  const showCounts = props.section !== "webhookEndpoints";
   return [
     {
       value: "active",
-      label:
-        isFeatures || isEntitlementSection.value
-          ? t("admin.lifecycle.activeEntries")
-          : t("admin.lifecycle.activeIntegrations"),
+      label: showCounts
+        ? t("admin.lifecycle.activeEntries")
+        : t("admin.lifecycle.activeIntegrations"),
       badge: showCounts
         ? ({
             label: rowsByStatus.value.active.length,
@@ -164,7 +170,7 @@ const statusTabs = computed(() => {
       value: "inactive",
       label: isEntitlementSection.value
         ? t("admin.entitlementArchive.archived")
-        : isFeatures
+        : showCounts
           ? t("admin.lifecycle.inactiveEntries")
           : t("admin.lifecycle.disabledIntegrations"),
       badge: showCounts

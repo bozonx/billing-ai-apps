@@ -12,7 +12,7 @@ definePageMeta({ layout: "admin" });
 const { t } = useI18n();
 useHead({ title: () => t("admin.nav.allProducts") });
 
-type Product = { id: string; name: string };
+type Product = { id: string; name: string; status: string };
 
 const admin = useAdminStore();
 const toast = useToast();
@@ -71,14 +71,23 @@ async function finishDrag({ operation, canceled }: DragEndEvent) {
     return;
   }
   const { initialIndex, index } = source;
-  const moved = rows[initialIndex];
-  if (!moved || moved.id !== source.id || !rows[index]) {
+  const moved = rows.find((row) => row.id === source.id);
+  const visibleRows = rows.filter(
+    (row) => (row.status === "disabled") === (moved?.status === "disabled"),
+  );
+  if (!moved || visibleRows[initialIndex] !== moved || !visibleRows[index]) {
     tableRevision.value += 1;
     return;
   }
-  const next = [...rows];
-  next.splice(initialIndex, 1);
-  next.splice(index, 0, moved);
+  visibleRows.splice(initialIndex, 1);
+  visibleRows.splice(index, 0, moved);
+  // Keep hidden products in their original slots when reordering a status group.
+  let visibleIndex = 0;
+  const next = rows.map((row) =>
+    (row.status === "disabled") === (moved.status === "disabled")
+      ? visibleRows[visibleIndex++]!
+      : row,
+  );
   try {
     await admin.saveProductOrder(next);
   } catch {
